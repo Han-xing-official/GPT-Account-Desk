@@ -42,6 +42,20 @@ git log -1 --oneline
 
 并行任务各用独立的工作树和 Vite 端口。依赖、构建产物和 `.qa` 测试数据保留在各自的工作树内。主仓库中的 `.worktrees` 包含独立的 Git 工作树，清理构建缓存时不要删除该目录。
 
+### 合并、发版和清理前
+
+按[改动清单](CHANGE_CHECKLIST.md)逐项复核。在包含检查工具的工作树根目录运行以下命令。
+
+```powershell
+node tools/change-checklist.mjs --all
+git status --short --branch --untracked-files=all
+git diff --cached --stat
+```
+
+先确认改动归属。同一文件被不同任务修改时逐块核对，单独暂存本任务的部分。提交前检查 `git diff --cached`，提交后用 `git show --stat` 核对范围。查看其他工作树时，在对应目录重复检查 Git 状态和差异。
+
+在包含本轮全部功能的候选分支上运行 `node tools/change-checklist.mjs --check --details`，记录需要复核的文件和有意暂缓的项目。按下文执行行为测试和共享客户端验收。工作树清理前先核对独有提交和未提交文件的保留位置。
+
 ## 运行验证
 
 ```powershell
