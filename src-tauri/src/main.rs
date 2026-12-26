@@ -551,7 +551,7 @@ async fn local_codex_identity(
     let mut verified = None;
     let mut quota = None;
     if target.is_some() {
-        let result = codex::desktop_quota(server, &identity).await;
+        let result = codex::desktop_quota(server, &identity, proxy).await;
         let mut inner = state.guard()?;
         validate(&mut inner)?;
         let vault = inner.vault()?;
@@ -1617,6 +1617,7 @@ async fn connect_codex(
 
 #[tauri::command]
 async fn refresh_accounts(
+    app: AppHandle,
     state: State<'_, AppState>,
     ids: Option<Vec<Uuid>>,
     automatic: Option<bool>,
@@ -1753,8 +1754,9 @@ async fn refresh_accounts(
             }
             let exe = exe.clone();
             let profile_home = state.profile(link.profile);
+            let app = app.clone();
             tasks.spawn(async move {
-                let observation = codex::check(
+                let mut observation = codex::check(
                     &exe,
                     proxy,
                     &profile_home,
@@ -1763,6 +1765,19 @@ async fn refresh_accounts(
                     Some(&email),
                 )
                 .await;
+                if let Some(extra) = quick_switch::supplement_skydive(
+                    &app.state::<AppState>(),
+                    id,
+                    generation,
+                    proxy,
+                    &observation,
+                )
+                .await
+                {
+                    if let Some(quota) = &mut observation.quota {
+                        quota.skydive = Some(extra);
+                    }
+                }
                 (id, email, link.profile, observation, job)
             });
         }

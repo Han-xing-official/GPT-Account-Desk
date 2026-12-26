@@ -37,7 +37,7 @@ export function UsageCharts({points, format, metric, hourly, mode, axisFormat, s
         {points.map(item => {
           const level = item.value === null ? 'missing' : item.value === 0 ? 'zero' : String(Math.ceil(item.value / peak * 4));
           return <button key={item.key} type="button" className={'usage-dot usage-dot-' + level} aria-label={show(item)}
-            aria-pressed={picked === item.key} title={show(item)} onClick={() => setPicked(item.key)}
+            aria-pressed={picked === item.key} data-hint={show(item)} onClick={() => setPicked(item.key)}
             onMouseEnter={() => setPicked(item.key)}/>;
         })}
       </div>

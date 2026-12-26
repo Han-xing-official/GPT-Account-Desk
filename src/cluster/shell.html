@@ -84,7 +84,7 @@ SOFTWARE.
 <header>
   <div class="brand"><h1>账号集群</h1><div class="seg" id="lenses" aria-label="画布视图"></div></div>
 
-  <div class="actions"><div class="overview" id="summary"></div><button class="btn" id="filter" data-do="filter"><i data-i="Gauge"></i><span>筛选</span></button><button class="find" data-do="find" title="搜索账号 (Ctrl K)"><i data-i="Search"></i><span>搜索账号</span><kbd>Ctrl K</kbd></button><button class="primary new" data-do="new"><i data-i="Plus"></i>新建集群</button></div>
+  <div class="actions"><div class="overview" id="summary"></div><button class="btn" id="filter" data-do="filter"><i data-i="Gauge"></i><span>筛选</span></button><button class="find" data-do="find" aria-label="搜索账号 (Ctrl K)" data-hint="搜索账号 (Ctrl K)"><i data-i="Search"></i><span>搜索账号</span><kbd>Ctrl K</kbd></button><button class="primary new" data-do="new"><i data-i="Plus"></i>新建集群</button></div>
 </header>
 <main id="board" aria-label="账号集群画布">
   <div id="empty" hidden>还没有账号，请先在账号枢纽添加。</div><div id="dots"></div>
@@ -97,28 +97,28 @@ SOFTWARE.
   <div id="queues"></div><div id="log"></div>
 </aside>
 <aside class="glass" id="side">
-  <div class="row side-title"><b>团队空间</b><button data-do="fold" class="ico" title="收起目录"><i data-i="PanelLeftClose"></i></button></div>
+  <div class="row side-title"><b>团队空间</b><button data-do="fold" class="ico" aria-label="收起目录" data-hint="收起目录"><i data-i="PanelLeftClose"></i></button></div>
   <nav id="tree"></nav><div id="shortcuts"></div>
   <button data-do="priority" id="priority">归类优先级</button>
   <button id="share" data-do="share" hidden>共享本机布局</button>
 <div class="legend"><b>剩余额度</b><div><span><em class="dot"></em>外环 · 5 小时</span><span><em class="dot week"></em>内环 · 每周</span></div><p>可用额度越多，账号球越大</p></div>
   <button class="role" data-do="help"><span class="device"><i data-i="Laptop"></i></span><span><b id="localName">本机</b><small>布局保存在本机</small></span><span id="klevel"></span><i data-i="CircleHelp"></i></button>
 </aside>
-<button class="glass ico" id="unfold" data-do="fold" title="展开目录"><i data-i="PanelLeftOpen"></i></button>
+<button class="glass ico" id="unfold" data-do="fold" aria-label="展开目录" data-hint="展开目录"><i data-i="PanelLeftOpen"></i></button>
 <div id="mini" class="glass"><canvas id="map" aria-label="画布缩略图，点击跳转"></canvas></div>
 <div id="hud">
   <div id="tools" class="glass row">
-    <button data-do="select" class="ico" title="选择 (V)" aria-pressed="true"><i data-i="MousePointer2"></i></button>
-    <button data-do="pan" class="ico" title="抓手 (H)"><i data-i="Hand"></i></button><s></s>
-    <button data-do="auto" class="ico" title="整理布局"><i data-i="LayoutGrid"></i></button>
-    <button data-do="undo" class="ico" title="撤销 (Ctrl Z)" disabled><i data-i="Undo2"></i></button>
-    <button data-do="redo" class="ico" title="重做 (Ctrl Y)" disabled><i data-i="Undo2"></i></button><button data-do="backView" class="ico" title="回到上个视角" hidden><i data-i="ArrowLeftRight"></i></button>
-    <s></s><button data-do="help" class="ico" title="交互说明 (?)"><i data-i="CircleHelp"></i></button>
+    <button data-do="select" class="ico" aria-label="选择 (V)" data-hint="选择 (V)" aria-pressed="true"><i data-i="MousePointer2"></i></button>
+    <button data-do="pan" class="ico" aria-label="抓手 (H)" data-hint="抓手 (H)"><i data-i="Hand"></i></button><s></s>
+    <button data-do="auto" class="ico" aria-label="整理布局" data-hint="整理布局"><i data-i="LayoutGrid"></i></button>
+    <button data-do="undo" class="ico" aria-label="撤销 (Ctrl Z)" data-hint="撤销 (Ctrl Z)" disabled><i data-i="Undo2"></i></button>
+    <button data-do="redo" class="ico" aria-label="重做 (Ctrl Y)" data-hint="重做 (Ctrl Y)" disabled><i data-i="Undo2"></i></button><button data-do="backView" class="ico" aria-label="回到上个视角" data-hint="回到上个视角" hidden><i data-i="ArrowLeftRight"></i></button>
+    <s></s><button data-do="help" class="ico" aria-label="交互说明 (?)" data-hint="交互说明 (?)"><i data-i="CircleHelp"></i></button>
   </div>
   <div class="hint" id="tip"><i data-i="Mouse"></i>单击查看 · 双击聚焦 · Shift 框选 · 空格平移</div>
 </div>
 <div class="glass row" id="zoom">
-  <button class="ico" title="缩小" data-do="out"><i data-i="Minus"></i></button><button data-do="fit" title="适应画布 (0)" id="scale">100%</button><button class="ico" title="放大" data-do="in"><i data-i="Plus"></i></button><s></s><button class="ico" title="定位全部账号" data-do="fit"><i data-i="Scan"></i></button><button class="ico" title="专注模式 (F)" data-do="focus"><i data-i="Maximize2"></i></button>
+  <button class="ico" aria-label="缩小" data-hint="缩小" data-do="out"><i data-i="Minus"></i></button><button data-do="fit" aria-label="适应画布 (0)" data-hint="适应画布 (0)" id="scale">100%</button><button class="ico" aria-label="放大" data-hint="放大" data-do="in"><i data-i="Plus"></i></button><s></s><button class="ico" aria-label="定位全部账号" data-hint="定位全部账号" data-do="fit"><i data-i="Scan"></i></button><button class="ico" aria-label="专注模式 (F)" data-hint="专注模式 (F)" data-do="focus"><i data-i="Maximize2"></i></button>
 </div>
 <div id="filterBar" class="glass row" hidden></div><div id="bulk" class="glass row" hidden></div>
 <div id="tray"></div>
@@ -127,3 +127,4 @@ SOFTWARE.
 <div id="bubble"></div>
 <dialog id="modal"></dialog>
 </div>
+<div data-hint-host></div>

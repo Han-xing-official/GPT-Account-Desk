@@ -84,7 +84,7 @@ export function RefreshResults({report, visible, teamNumbers, close}:{
             <small>{row.plan}{team?' · 本地读数':visible.has(row.id)?'':' · 列表未显示'}</small></div>
           <div>{row.status}<small>{row.at}</small></div>
           <div className="report-limits">{row.windows.map((w,i)=>
-            <div key={i} title={w.reset?'预计重置 '+formatDate(w.reset,true):'未返回重置时间'}>
+            <div key={i} data-hint={w.reset?'预计重置 '+formatDate(w.reset,true):'未返回重置时间'}>
               <span>{w.label}</span><b>{w.used}%</b><span>{w.previous!==null?w.previous+'% → ':'— → '}<strong>{w.remaining}%</strong></span>
             </div>)}</div>
         </div>;

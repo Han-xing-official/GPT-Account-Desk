@@ -57,7 +57,7 @@ function DayLabel({at, now}: {at: number; now: number}) {
   return <div className="hd-day">
     <CalendarDays size={15} aria-hidden="true"/>
     {relative && <b>{relative}</b>}
-    <time dateTime={day(at)} title={day(at)}>
+    <time dateTime={day(at)} data-hint={day(at)}>
       {date.getFullYear() !== new Date(now * 1000).getFullYear() && date.getFullYear() + '年'}{dateFormat.format(date)} · {weekday.format(date)}
     </time>
   </div>;
@@ -83,7 +83,7 @@ function ManualIdentity({row, accounts, edit}: {row: Editable; accounts: Map<str
   const missing = row.manual || (event && row.account) ? '原账号已移除' : event ? '未归属' : '未知';
   const title = row.manual ? '手动指定，可修改或清除' : '选择账号';
   return <button type="button" className="hd-assign" onClick={() => edit(row)}
-    title={title} aria-label={(selected?.number ?? missing) + '，' + title}>
+    data-hint={title} aria-label={(selected?.number ?? missing) + '，' + title}>
     {selected ? <Identity account={selected} text={selected.number} target={event} manual
       caption={event ? '手动指定' : undefined}/> :
       <Identity text={missing} target={event} caption={event ? bases[row.basis] : undefined}/>}
@@ -148,7 +148,7 @@ function ChangeLine({row, accounts, edit}: {row: Change; accounts: Map<string, A
   const end = row.end;
   const crossedDay = end != null && day(end) !== day(row.at);
   return <div className="hd-line hd-switch">
-    <time className="hd-time" title={stamp(row.at)}>{time(row.at)}</time>
+    <time className="hd-time" data-hint={stamp(row.at)}>{time(row.at)}</time>
     <div className="hd-path">{row.previous ? identity(row.previous)
       : <ManualIdentity row={row} accounts={accounts} edit={edit}/>}<ArrowRight size={16} aria-label="至"/>{identity(row, true)}</div>
     <div className="hd-result">
@@ -160,7 +160,7 @@ function ChangeLine({row, accounts, edit}: {row: Change; accounts: Map<string, A
         : row.result === 'failed' ? <Pill tone="warm" dot>未完成</Pill>
         : <Pill tone="neutral" dot>未记录结果</Pill>}
     </div>
-    <span className="hd-end" title={end ? stamp(end) : undefined}>
+    <span className="hd-end" data-hint={end ? stamp(end) : undefined}>
       {end ? time(end) : '—'}{end && crossedDay && <small>{day(end)}</small>}
     </span>
     <span className="hd-elapsed">{row.result === 'verified' || !end ? '—' : duration(end - row.at)}</span>
@@ -170,7 +170,7 @@ function ChangeLine({row, accounts, edit}: {row: Change; accounts: Map<string, A
 function EventLine({row, accounts, edit, parentAt}: {row: EventRow; accounts: Map<string, Account>; edit: Edit; parentAt?: number}) {
   const account = row.account ? accounts.get(row.account) : undefined;
   return <div className={'hd-line hd-event' + (parentAt ? ' hd-child' : '')}>
-    <div className="hd-time"><time title={stamp(row.at)}>{time(row.at)}</time>
+    <div className="hd-time"><time data-hint={stamp(row.at)}>{time(row.at)}</time>
       {parentAt ? (day(parentAt) !== day(row.at) && <small>{day(row.at)}</small>)
         : <small className="hd-turn">轮次 {row.turn.slice(0, 8)}</small>}</div>
     {account && !row.manual
@@ -178,7 +178,7 @@ function EventLine({row, accounts, edit, parentAt}: {row: EventRow; accounts: Ma
       : <ManualIdentity row={row} accounts={accounts} edit={edit}/>}
     <div className="hd-model">{row.model || '—'}<small>{row.effort}</small></div>
     <div className="hd-action">{eventNames[kindOf(row)] ?? '其他重试'}<small>{outcomes[row.outcome] ?? '结果未知'}</small></div>
-    <span className="hd-wait" title={row.delay == null ? undefined : row.delay + ' 秒'}>{duration(row.delay)}</span>
+    <span className="hd-wait" data-hint={row.delay == null ? undefined : row.delay + ' 秒'}>{duration(row.delay)}</span>
     <div className="hd-usage"><Usage label="5 小时" value={row.short}/><Usage label="7 天" value={row.week}/></div>
   </div>;
 }
@@ -220,7 +220,7 @@ function TurnLine({group, accounts, edit}: {group: Turn; accounts: Map<string, A
     <button type="button" className="hd-line hd-event hd-bundle" aria-expanded={expanded}
       aria-label={(expanded ? '收起' : '展开') + '轮次 ' + id.slice(0, 8) + '，' + entries.length + ' 条记录'}
       onClick={() => setExpanded(!expanded)}>
-      <span className="hd-time"><ChevronDown size={14}/><time title={stamp(first.at)}>{time(first.at)}</time>
+      <span className="hd-time"><ChevronDown size={14}/><time data-hint={stamp(first.at)}>{time(first.at)}</time>
         <small>轮次 {id.slice(0, 8)}</small></span>
       <Identity account={uniform ? account : undefined} text={text} caption={caption}
         manual={uniform && entries.some(e => !!e.manual)} target/>
@@ -291,7 +291,7 @@ export default function HistoryView({accounts, generation}: {accounts: Account[]
     <header className="page-header">
       <h1>历史记录</h1>
       <div className="page-actions">
-        {data && <span className="hd-read" title={stamp(data.at)}><Clock3 size={14}/>读取于 {time(data.at)}</span>}
+        {data && <span className="hd-read" data-hint={stamp(data.at)}><Clock3 size={14}/>读取于 {time(data.at)}</span>}
         <Button disabled={!!loading} onClick={() => read(logs)}>
           <RefreshCw size={15} className={loading ? 'spin' : ''}/>{loading ? '读取中' : '刷新记录'}
         </Button>
@@ -308,7 +308,7 @@ export default function HistoryView({accounts, generation}: {accounts: Account[]
           setGrouped(e.target.checked); setLimit(50);
         }}/>按轮次合并</label>}
         <div className="hd-filters">
-          {filtered && <button className="hd-reset" title="重置筛选" aria-label="重置筛选" onClick={() => reset(logs)}><RotateCcw size={15}/></button>}
+          {filtered && <button className="hd-reset" data-hint="重置筛选" aria-label="重置筛选" onClick={() => reset(logs)}><RotateCcw size={15}/></button>}
           <Filter icon={CalendarDays} label="时间范围" value={days} change={v => {setDays(Number(v)); setLimit(50);}}>
             <option value="1">近 24 小时</option><option value="7">近 7 天</option>
             {!logs && <option value="30">近 30 天</option>}

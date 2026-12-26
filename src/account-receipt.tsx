@@ -89,7 +89,7 @@ export function AccountReceipt({rows, accountId, close, select, ledger, connecte
     return <div className="receipt-content">
       <header className="receipt-account">
         <AccountAvatar account={row}/>
-        <h2 title={row.email}>{row.email}</h2>
+        <h2 data-hint={row.email}>{row.email}</h2>
         <div className="receipt-account-tag"><PlanPill account={row}/><span>{row.number}</span></div>
         <p>{row.subscriptionSource==='free'?'无有效付费订阅':row.subscriptionUntil?<><time>{formatDate(row.subscriptionUntil,true)}</time> 到期</>:row.subscriptionPurchaseDate
           ? <><time>{row.subscriptionPurchaseDate}</time> 订阅 <span>·</span> <time>{subscriptionExpiryDate(row)}</time> 预计到期</>
@@ -103,7 +103,7 @@ export function AccountReceipt({rows, accountId, close, select, ledger, connecte
           <div><dt>五小时窗消耗</dt><dd>{quotaPercent(quotas?.short)}</dd></div>
           <div><dt>周窗消耗</dt><dd>{quotaPercent(quotas?.week)}</dd></div>
         </dl>
-        <p className="receipt-note" title={error}>
+        <p className="receipt-note" data-hint={error}>
           {totals ? totals.pricedRequests ? `本地消费账本 · ${totals.pricedRequests}/${totals.requests} 条可计价${error ? ' · 上次入账' : ''}`
             : `已归属 ${totals.requests} 条请求 · 暂无适用的模型费率`
             : error ? '消费账本暂不可用' : pending && !usage ? '正在读取消费账本…'
@@ -154,13 +154,13 @@ export function AccountReceipt({rows, accountId, close, select, ledger, connecte
             <TicketPaper front={front || preview || leaving}/>
             {(front || preview || leaving) && content(row)}
             {front && <>
-              <button type="button" className="receipt-share" aria-label="复制收据图片" title="复制透明背景 PNG"
+              <button type="button" className="receipt-share" aria-label="复制收据图片" data-hint="复制透明背景 PNG"
                 disabled={sharing || !!motion || closing} onClick={event => { event.stopPropagation(); void share(event.currentTarget); }}>
                 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M13 7.2V3.6c0-1 1.2-1.5 1.9-.8l8 7.4c.5.5.5 1.2 0 1.7l-8 7.4c-.8.7-1.9.2-1.9-.8v-3.4c-4.9.1-8.6 2.7-10.7 5.8-.5.7-1.6.3-1.5-.6C1.5 13.5 6 8.5 13 7.2Z"/>
                 </svg>
               </button>
-              {shareResult?.id === row.id && <span className="receipt-share-status" role="status" title={shareResult.error}>
+              {shareResult?.id === row.id && <span className="receipt-share-status" role="status" data-hint={shareResult.error}>
                 {shareResult.error ? '复制失败，请重试' : '已复制卡片'}
               </span>}
             </>}

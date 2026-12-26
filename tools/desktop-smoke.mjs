@@ -87,6 +87,8 @@ async function fixture() {
   }
   // Same export on independent synthetic machines, with isolated CLI homes.
   if(mode==='team-fixture'){
+    scenarios[1].skydive={limitId:'skydive',isTrial:true,willReset:false,
+      primary:{usedPercent:34.5,windowDurationMins:10080,resetsAt:now+2*86400}};
     // Include a large set of genuinely empty windows alongside partially used accounts.
     for(let i=0;i<19;i++)scenarios.push({
       email:(i%2?'extra-':'sort-')+i+'@example.com',manualPlan:'pro',manualStatus:'available',
@@ -150,7 +152,7 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
       console.log(JSON.stringify({id,error:{code:-32000,message:network}}));
       return;
     }
-    result = {rateLimitsByLimitId:{codex:{limitId:'codex',planType:scenario.plan,
+    result = {rateLimitsByLimitId:{...(scenario.skydive ? {skydive:scenario.skydive} : {}),codex:{limitId:'codex',planType:scenario.plan,
       primary:{usedPercent:scenario.short,windowDurationMins:300,resetsAt:scenario.resetsAt},
       secondary:scenario.week === undefined ? null : {usedPercent:scenario.week,windowDurationMins:10080,resetsAt:scenario.resetsWeek},
       rateLimitReachedType:scenario.reached ?? null
@@ -866,7 +868,7 @@ if (mode === 'fingerprint') {
   for (const [index, label] of ['7 天','2 天','1 天','-2 天'].entries()) {
     const chip=button('刷新订阅 GPT-00'+(index+1));
     await assertDayLabel(chip,label);
-    assert.match(await chip.getAttribute('title'),/预计到期/);
+    assert.match(await chip.getAttribute('aria-description'),/预计到期/);
   }
   await calendar.scrollIntoViewIfNeeded();
   await page.screenshot({path:join(output,'subscription-shortcuts.png'),animations:'disabled'});
@@ -879,12 +881,19 @@ if (mode === 'fingerprint') {
   await page.evaluate(()=>window.releaseSubscription());
   await page.locator('.quick-subscription[data-tone=expired][aria-label="刷新订阅 GPT-005"]').waitFor();
   await assertDayLabel(calendar,'-1 天');
-  assert.match(await calendar.getAttribute('title'),/已逾期 1 天/);
+  assert.match(await calendar.getAttribute('aria-description'),/已逾期 1 天/);
   assert.deepEqual(await page.evaluate(()=>window.fingerprintRequests),[]);
   const peerCalendar=button('刷新订阅 GPT-004');
   await assertDayLabel(peerCalendar,'10 天');
   assert.equal(await peerCalendar.getAttribute('aria-disabled'),'true');
-  assert.match(await peerCalendar.getAttribute('title'),/订阅到期.*团队同步自 工作电脑.*上次刷新/);
+  assert.match(await peerCalendar.getAttribute('aria-description'),/订阅到期.*团队同步自 工作电脑.*上次刷新/);
+  await peerCalendar.hover();
+  const subscriptionHint=page.getByRole('tooltip');
+  await subscriptionHint.filter({hasText:'工作电脑'}).waitFor({timeout:3000});
+  assert.match(await subscriptionHint.textContent(),/订阅到期.*同步设备工作电脑.*上次刷新/);
+  await page.screenshot({path:join(output,'hint-subscription-peer.png'),clip:await subscriptionHint.boundingBox()});
+  await page.keyboard.press('Escape');
+  await subscriptionHint.waitFor({state:'hidden',timeout:1000});
   console.log('PASS: subscription day boundaries, paired-device expiry and isolated desktop-only calendar refresh');
   await button('查看 GPT-005 详情').click();
   const detail=page.getByRole('dialog',{name:'账号详情'});
@@ -967,7 +976,12 @@ if (mode === 'fingerprint') {
   const quick=button('快捷指纹测试 GPT-001');
   const single=await page.evaluate(async()=>(await window.__TAURI_INTERNALS__.invoke('snapshot')).accounts.find(a=>a.number==='GPT-001'));
   await quick.hover();
+  const fpHint=page.getByRole('tooltip').filter({hasText:'上次结果'});
+  await fpHint.waitFor({timeout:3000});
+  assert.match(await fpHint.textContent(),/检测时间.*gpt-6.2-sol.*推理强度高.*消耗额度/s);
+  await page.screenshot({path:join(output,'hint-fingerprint-tested.png'),clip:await fpHint.boundingBox()});
   await page.mouse.down();
+  await fpHint.waitFor({state:'hidden',timeout:1000});
   await page.waitForTimeout(240);
   assert.equal(await quick.getAttribute('data-holding'),'true');
   await page.mouse.up();
@@ -1231,8 +1245,8 @@ if (mode === 'team') {
     fixtures.push({row,path,original});
     await writeFile(path,JSON.stringify({...original,short:0,week:0,reached:null}));
   }
-  const meter=(row)=>page.locator('tr[data-row="'+row.id+'"] .quota-meter progress');
-  const values=row=>meter(row).evaluateAll(nodes=>nodes.map(n=>n.value));
+  const meter=(row)=>page.locator('tr[data-row="'+row.id+'"] .quota-dial:not([data-tone=skydive])');
+  const values=row=>meter(row).evaluateAll(nodes=>nodes.map(n=>Number(n.getAttribute('aria-valuenow'))));
   await button('刷新 Codex').click();
   await page.locator('.table-heading').getByText(/零用量 22 个/).waitFor({timeout:60000});
   for(const {row,path,original} of fixtures){
@@ -1245,7 +1259,95 @@ if (mode === 'team') {
     assert.deepEqual(await values(row),[100-original.short,100-original.week]);
   }
   await page.locator('.toast').waitFor({state:'hidden',timeout:16000});
+  const skyRow=page.locator('tr[data-row]').filter({hasText:'lumen@example.com'});
+  const skyLine=skyRow.locator('.quota-dial[data-tone=skydive]');
+  assert.equal(await skyLine.getAttribute('aria-valuenow'),'65.5');
+  assert.deepEqual(await skyRow.locator('.quota-arc b').allTextContents(),['0%','77%','65.5%']);
+  assert.equal(await skyLine.locator('path[pathLength]').getAttribute('stroke-dasharray'),'65.5 101');
+  assert.equal(await skyRow.locator('.quota-arc').first().locator('path').count(),1);
+  const sharedRow=page.locator('tr[data-row]').filter({hasText:'atlas@example.com'});
+  assert.equal(await sharedRow.locator('.quota-dial[data-tone=skydive] b').innerText(),'共享');
+  assert.equal(await sharedRow.locator('.quota-dial[role=progressbar]').count(),2);
   await page.screenshot({path:join(output,'personal-refresh.png'),animations:'disabled'});
+  await skyRow.screenshot({path:join(output,'skydive-trial.png'),animations:'disabled'});
+  await sharedRow.screenshot({path:join(output,'skydive-shared.png'),animations:'disabled'});
+  assert.equal(await skyRow.locator('.dial-reset:visible').count(),3);
+  assert.match(await skyLine.getAttribute('aria-valuetext'),/到期/);
+  assert(await skyLine.locator('.dial-reset').evaluate(el=>el.innerText.includes('到期') || !!el.querySelector('svg[aria-label="到期"]')));
+  const times=await skyRow.locator('.dial-reset').allInnerTexts();
+  assert.match(times[0],/^2h [0-9]+m$/);
+  assert.match(times[1],/d/);
+  assert.doesNotMatch(await skyRow.locator('.quota-dials').innerText(),/每周|5 小时|Skydive/);
+  const checkTracks=async meter=>{
+    const tracks=await meter.locator('.quota-line progress').evaluateAll(els=>els.map(el=>{
+      const {x,width}=el.getBoundingClientRect();
+      return {x,width};
+    }));
+    assert.equal(tracks.length,3);
+    assert(tracks.every(t=>t.width>0 && Math.abs(t.width-tracks[0].width)<1 && Math.abs(t.x-tracks[0].x)<1),JSON.stringify(tracks));
+  };
+  const hint=page.locator('.hint-panel[role=tooltip]');
+  const captureHint=async (locator,name,match)=>{
+    await locator.hover();
+    await hint.filter({hasText:match}).waitFor({timeout:3000});
+    assert.equal(await hint.count(),1);
+    assert.equal(await locator.getAttribute('title'),null);
+    // Let WebView2 paint the top layer. A clipped capture can scroll the page and dismiss it.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const clip=await hint.boundingBox();
+    assert(clip.x>=0 && clip.y>=0);
+    assert(await hint.evaluate(el=>el.getBoundingClientRect().right<=innerWidth && el.getBoundingClientRect().bottom<=innerHeight &&
+      el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(output,'hint-'+name+'.png')});
+    assert(await hint.isVisible(),name+' lost its hover during capture');
+  };
+  await captureHint(skyRow.locator('.quick-fp'),'fingerprint',/测试模型/);
+  await captureHint(skyRow.locator('.quick-subscription'),'subscription',/订阅期限/);
+  await captureHint(skyRow.locator('[data-hint-heading="账号套餐"]'),'plan',/Codex 核验/);
+  await captureHint(skyRow.locator('[data-hint-heading="账号状态"]'),'status',/额度用尽/);
+  await captureHint(skyRow.locator('[data-hint-heading="Codex 连接"]'),'connection',/独立 CLI/);
+  await captureHint(page.locator('.local-login-status'),'login',/本机 Codex/);
+  await captureHint(button('表格视图'),'toolbar',/表格视图/);
+  await page.mouse.move(0,0);
+  await hint.waitFor({state:'hidden',timeout:1000});
+  await skyLine.hover();
+  const summary=skyRow.getByRole('tooltip');
+  await summary.waitFor({timeout:3000});
+  assert.equal(await summary.locator('.qs-row').count(),3);
+  assert.match(await summary.locator('.qs-row[data-active=true]').textContent(),/Skydive 试用.*到期不再重置.*65.5%.*已用 34.5%.*后到期/);
+  assert.match(await summary.innerText(),/最近核验/);
+  // Capturing a locator scrolls the table, which intentionally dismisses a hover.
+  await page.waitForTimeout(150);
+  assert(await summary.isVisible());
+  await page.screenshot({path:join(output,'skydive-overview.png')});
+  assert(await summary.isVisible());
+  await skyRow.locator('.quota-dial').first().hover();
+  assert.match(await summary.locator('.qs-row[data-active=true]').innerText(),/5 小时/);
+  await page.keyboard.press('Escape');
+  await summary.waitFor({state:'hidden',timeout:1500});
+  await sharedRow.locator('.quota-dial[data-tone=skydive]').hover();
+  await sharedRow.getByRole('tooltip').getByText('Skydive 与 Codex 共享额度和重置时间').waitFor({timeout:3000});
+  assert.deepEqual(await skyRow.locator('.dial-reset').allInnerTexts(),times);
+  await page.mouse.move(0,0);
+  await button('查看 GPT-002 详情').click();
+  const detailMeter=dialog.locator('.detail-quota .quota-full');
+  await detailMeter.getByRole('progressbar',{name:/Skydive 试用.*剩余 65.5%/}).waitFor();
+  assert.equal(await detailMeter.locator('progress:visible').count(),3);
+  assert.equal(await dialog.locator('.quota-dial').count(),0);
+  await checkTracks(detailMeter);
+  await detailMeter.screenshot({path:join(output,'skydive-details.png'),animations:'disabled'});
+  await captureHint(dialog.getByRole('button',{name:'关闭',exact:true}),'modal',/关闭/);
+  await page.keyboard.press('Escape');
+  await hint.waitFor({state:'hidden',timeout:1000});
+  assert(await dialog.isVisible(),'Escape dismisses only the dialog button hint');
+  await detailMeter.locator('.quota-line').first().hover();
+  await detailMeter.getByRole('tooltip').waitFor({timeout:3000});
+  await page.keyboard.press('Escape');
+  await detailMeter.getByRole('tooltip').waitFor({state:'hidden',timeout:1500});
+  assert(await dialog.isVisible(),'Escape dismisses only the summary');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  console.log('PASS: Skydive trial remains visible alongside exhausted Codex windows and shared plans use one balance');
   const initialSize=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
   const grouping=page.getByLabel('分组方式',{exact:true});
   assert.equal(await grouping.inputValue(),'owner');
@@ -1277,9 +1379,19 @@ if (mode === 'team') {
         && ['.quick-fp svg','.quick-subscription svg'].every(selector=>(box(selector).width>0)===icons);
     });
   });
+  const dialsFit=()=>skyRow.evaluate(row=>{
+    const arcs=[...row.querySelectorAll('.quota-arc')].map(el=>el.getBoundingClientRect());
+    return arcs.length===3 && arcs.every((r,i)=>r.width>=32 && r.height>15 &&
+      (!i || (Math.abs(r.y-arcs[i-1].y)<1 && r.left>arcs[i-1].right))) &&
+      arcs[2].right<row.querySelector('.detail-col button').getBoundingClientRect().left;
+  });
   for(const width of [1920,1280,960,840]){
     await page.setViewportSize({width,height:880});
-    await page.evaluate(()=>document.querySelector('.page-header').closest('.workspace')?.scrollTo(0,0));
+    // The detail preview scrolls its owner row into view. Restore both scroll roots.
+    await page.evaluate(()=>{
+      window.scrollTo(0,0);
+      document.querySelector('.page-header').closest('.workspace')?.scrollTo(0,0);
+    });
     await page.waitForTimeout(280);
     const bounds=()=>page.evaluate(()=>['.page-header','.page-header h1','.table-heading','.account-toolbar','.table-scroller'].map(selector=>{
       const r=document.querySelector(selector).getBoundingClientRect();
@@ -1296,6 +1408,13 @@ if (mode === 'team') {
     assert.deepEqual(await bounds(),cards,'table frame at '+width);
     const heights=async()=>listRows.evaluateAll(rows=>rows.map(r=>r.getBoundingClientRect().height));
     const tableHeights=await heights();
+    assert.equal(await listRows.locator('.quota-dial').count(),0);
+    assert.deepEqual(await skyRow.locator('.quota-line progress').evaluateAll(els=>els.map(el=>el.value)),[0,77,65.5]);
+    await checkTracks(skyRow);
+    if(width===1280){
+      await skyRow.screenshot({path:join(output,'skydive-table.png'),animations:'disabled'});
+      await page.evaluate(()=>window.scrollTo(0,0));
+    }
     assert(await shortcutsFit(),'table shortcut sizes, alignment or icons at '+width);
     console.log('table heights',width,Math.min(...tableHeights),Math.max(...tableHeights));
     if(width===1280||width===840) await page.screenshot({path:join(output,'account-table-'+width+'.png'),animations:'disabled'});
@@ -1307,10 +1426,23 @@ if (mode === 'team') {
       const list=row.closest('.table-scroller');
       return {left:Math.round(row.getBoundingClientRect().left-list.getBoundingClientRect().left),
         gutter:innerWidth-right(list),inset:right(list)-right(row),overflow:list.scrollWidth-list.clientWidth,
-        clear: right(row.querySelector('.quota-reset'))<row.querySelector('.detail-col button').getBoundingClientRect().left,
-        meterEnd:right(row)-right(row.querySelector('.quota-meter'))};
+        clear: right(row.querySelector('.quota-dials'))<row.querySelector('.detail-col button').getBoundingClientRect().left,
+        meterEnd:right(row)-right(row.querySelector('.quota-dials'))};
     });
     const cardHeights=await heights();
+    assert(await dialsFit(),'three separate card dials at '+width);
+    const twoDials=listRows.filter({hasText:'poppy@example.com'});
+    const sizes=locator=>locator.locator('.quota-arc').evaluateAll(els=>els.map(el=>{
+      const r=el.getBoundingClientRect();
+      return [r.left,r.width,r.height];
+    }));
+    const pair=await sizes(twoDials), triple=await sizes(skyRow);
+    assert.equal(pair.length,2);
+    assert.equal(triple.length,3);
+    assert([...pair,...triple].every(([,w,h])=>Math.abs(w-triple[0][1])<1 && Math.abs(h-triple[0][2])<1),
+      'equal quota arc sizes across cards at '+width);
+    assert(pair.every(([x],i)=>Math.abs(x-triple[i][0])<1),'aligned quota arcs across cards at '+width);
+    assert.equal(await listRows.locator('.quota-column progress').count(),0);
     assert(await shortcutsFit(),'card shortcut sizes, alignment or icons at '+width);
     console.log('Account cards',width,JSON.stringify(layout),Math.min(...cardHeights),Math.max(...cardHeights));
     assert(Math.max(...cardHeights)-Math.min(...cardHeights)<1,'consistent card heights');
@@ -1595,6 +1727,7 @@ if (mode === 'compact') {
   await page.evaluate(()=>window.releaseCompactRefresh());
   const quota = panel.getByRole('region',{name:'账号额度'});
   await quota.locator('progress').first().waitFor();
+  assert.equal(await quota.locator('.quota-dial').count(),0);
   const count = Number((await panel.locator('output').textContent()).split('/')[1]);
   const number = panel.locator('.compact-identity strong');
   for (let i=0; i<count && await number.textContent()!=='GPT-001'; i++) await button('下一张账号卡').click();
@@ -1935,9 +2068,9 @@ if (mode === 'pool') {
   const featuredPlan=await pass.locator('.pass-front .pass-id b').textContent();
   assert.equal(await pass.locator('.pass-back progress').count(),/^(Plus|Team)$/i.test(featuredPlan)?2:1);
   await pass.locator('.pass-back .quota-line').first().hover();
-  assert(await pass.locator('.pass-back .quota-line[title]:hover').count(), 'back retains quota timestamp tooltips');
+  await pass.getByRole('tooltip').getByText('最近核验',{exact:false}).first().waitFor({timeout:3000});
   await pass.locator('.back-score').hover();
-  assert(await pass.locator('.back-score[title]:hover').count(), 'score tooltip remains accessible');
+  await page.getByRole('tooltip').filter({hasText:'账号使用价值分'}).waitFor({timeout:3000});
   const face=pass.locator('.pass-back .card-back-id strong');
   const backScroll=await page.evaluate(()=>scrollY);
   const wheelSettled=async()=>{
@@ -2562,7 +2695,7 @@ if (!skipClipboard) {
 await shareReceipt.click();
 const shareStatus = receipt.locator('.receipt-share-status');
 await shareStatus.waitFor();
-assert.equal(await shareStatus.textContent(),'已复制卡片',await shareStatus.getAttribute('title'));
+assert.equal(await shareStatus.textContent(),'已复制卡片',await shareStatus.getAttribute('data-hint'));
 assert(await receipt.isVisible());
 const readClipboardPng = `
 $ProgressPreference = 'SilentlyContinue'
@@ -2734,8 +2867,8 @@ const needsLogin = accountRow('mira@example.com');
 const exhausted = accountRow('lumen@example.com');
 const manuallyUnavailable = accountRow('haven@example.com');
 await accountRow('poppy@example.com').getByText('额度不足',{exact:true}).waitFor();
-assert.equal(await needsLogin.getByTitle('Codex 核验状态').textContent(),'需重新登录');
-assert.equal(await exhausted.getByTitle('Codex 核验状态').textContent(),'额度用尽');
+assert.equal(await needsLogin.locator('[data-hint-heading="账号状态"][data-hint-rows*="Codex 核验状态"]').textContent(),'需重新登录');
+assert.equal(await exhausted.locator('[data-hint-heading="账号状态"][data-hint-rows*="Codex 核验状态"]').textContent(),'额度用尽');
 assert.equal(await exhausted.locator('.avatar').evaluate(el => getComputedStyle(el).borderTopWidth),'0px');
 await manuallyUnavailable.getByText('不可用',{exact:true}).waitFor();
 await manuallyUnavailable.locator('.avatar-unavailable').waitFor();
@@ -2765,9 +2898,9 @@ await pinned.getByRole('heading',{name:'置顶登录凭据',exact:true}).waitFor
 await pinned.getByText('atlas@example.com',{exact:true}).waitFor();
 await pinned.getByText('mock-login-password',{exact:true}).waitFor();
 await pinned.getByText(/^\d{6}$/).waitFor();
-const firstCodeExpiry = await pinned.locator('.code-clock').getAttribute('title');
+const firstCodeExpiry = await pinned.locator('.code-clock').getAttribute('data-hint');
 assert.match(firstCodeExpiry,/秒后更新$/);
-await pinned.waitForFunction(first=>document.querySelector('.code-clock')?.title!==first,firstCodeExpiry);
+await pinned.waitForFunction(first=>document.querySelector('.code-clock')?.dataset.hint!==first,firstCodeExpiry);
 await pinned.screenshot({path:join(output,'pinned-credentials.png')});
 const pinnedLayout = await pinned.evaluate(() => ({height:innerHeight, content:document.documentElement.scrollHeight, inner:document.querySelector('main').getBoundingClientRect().height}));
 assert(pinnedLayout.content <= pinnedLayout.height, JSON.stringify(pinnedLayout));

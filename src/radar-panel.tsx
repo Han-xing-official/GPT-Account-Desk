@@ -156,8 +156,8 @@ function ResetCalendar({entries, now, open}: {entries: ResetNotice[]; now: numbe
                 const label = `${calendarDate.format(day)}${records ? ` · ${records.length} 条重置记录 · ${types.map(kind).join('、')}` : ' · 无重置记录'}`;
                 return records
                   ? <button key={key} type="button" className="radar-day" data-type={types.length > 1 ? 'both' : types[0]}
-                    aria-pressed={chosenDay === key} aria-label={label} title={label} onClick={() => setDay(chosenDay === key ? null : key)}/>
-                  : <span key={key} className={day <= today ? 'radar-day' : 'radar-day future'} title={day <= today ? label : undefined}
+                    aria-pressed={chosenDay === key} aria-label={label} data-hint={label} onClick={() => setDay(chosenDay === key ? null : key)}/>
+                  : <span key={key} className={day <= today ? 'radar-day' : 'radar-day future'} data-hint={day <= today ? label : undefined}
                     data-today={key === todayKey} aria-hidden="true"/>;
               })}
             </div>;

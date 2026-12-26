@@ -2,7 +2,7 @@
 use crate::{
     codex::{self, Identity},
     model::now,
-    quota::{Quota, QuotaStatus, QuotaWindow},
+    quota::{shared_skydive, Quota, QuotaStatus, QuotaWindow, SkydiveQuota},
     AppState,
 };
 use serde::Deserialize;
@@ -126,7 +126,12 @@ fn check_usage_identity(v: &Value, id: &Identity) -> Result<(), &'static str> {
     }
     Ok(())
 }
-fn measurement(v: &Value, id: &Identity, time: u64) -> Result<Quota, &'static str> {
+fn measurement(
+    v: &Value,
+    source: Option<&Value>,
+    id: &Identity,
+    time: u64,
+) -> Result<Quota, &'static str> {
     check_usage_identity(v, id)?;
     let limit = &v["rate_limit"];
     let mut windows = Vec::new();
@@ -152,20 +157,41 @@ fn measurement(v: &Value, id: &Identity, time: u64) -> Result<Quota, &'static st
             duration_minutes: Some((seconds / 60).try_into().map_err(|_| FAILED)?),
         });
     }
-    if windows.is_empty() {
-        return Err(FAILED);
-    }
-    let status =
-        if limit["limit_reached"] == true || windows.iter().any(|w| w.used_percent >= 100.0) {
-            QuotaStatus::LimitReached
-        } else if limit["allowed"] == false {
-            QuotaStatus::WorkspaceLimited
-        } else if limit["allowed"] == true {
-            QuotaStatus::Available
-        } else {
+    let extra = source
+        .and_then(|s| skydive_measurement(s, id, time))
+        .or_else(|| {
+            let entry = v["additional_rate_limits"]
+                .as_array()?
+                .iter()
+                .find(|item| {
+                    ["limit_name", "metered_feature"].iter().any(|key| {
+                        item[*key]
+                            .as_str()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("skydive"))
+                    })
+                })?;
+            skydive_windows(entry, time, true)
+        });
+    let status = if windows.is_empty() {
+        // A workspace may have a trial but no included Codex windows.
+        if extra.is_none() {
             return Err(FAILED);
-        };
+        }
+        QuotaStatus::Unknown
+    } else if limit["limit_reached"] == true || windows.iter().any(|w| w.used_percent >= 100.0) {
+        QuotaStatus::LimitReached
+    } else if limit["allowed"] == false {
+        QuotaStatus::WorkspaceLimited
+    } else if limit["allowed"] == true {
+        QuotaStatus::Available
+    } else {
+        return Err(FAILED);
+    };
     Ok(Quota {
+        skydive: extra.or_else(|| {
+            shared_skydive(v["plan_type"].as_str().or(id.plan.as_deref()))
+                .then_some(SkydiveQuota::Shared)
+        }),
         windows,
         status,
         reset_cards: None,
@@ -173,6 +199,111 @@ fn measurement(v: &Value, id: &Identity, time: u64) -> Result<Quota, &'static st
         next_card_expiry: None,
         card_expiries: Vec::new(),
     })
+}
+
+fn skydive_measurement(v: &Value, id: &Identity, time: u64) -> Option<SkydiveQuota> {
+    check_usage_identity(v, id).ok()?;
+    skydive_windows(v, time, false)
+}
+
+fn skydive_windows(v: &Value, time: u64, named_bucket: bool) -> Option<SkydiveQuota> {
+    let limit = &v["rate_limit"];
+    let primary = &limit["primary_window"];
+    let secondary = &limit["secondary_window"];
+    let fields = [primary, secondary, limit, v];
+    let trial_window = [primary, secondary].iter().any(|w| w["is_trial"] == true);
+    let trial = trial_window || limit["is_trial"] == true || v["is_trial"] == true;
+    let will_reset = fields.iter().find_map(|item| item["will_reset"].as_bool());
+    // Some servers ignore source and return ordinary Codex limits. Never infer a
+    // trial from a plan name, remaining percentage, or a weekly window alone.
+    let source = v["source"].as_str().or(limit["source"].as_str());
+    if source.is_some_and(|s| s != "skydive") || (!named_bucket && !trial && source.is_none()) {
+        return None;
+    }
+    let mut windows = Vec::new();
+    for w in [primary, secondary] {
+        if w.is_null()
+            || (trial_window && w["is_trial"] != true)
+            || (trial && w["is_trial"] == false)
+        {
+            continue;
+        }
+        let used_percent = w["used_percent"]
+            .as_f64()
+            .filter(|n| (0.0..=100.0).contains(n))?;
+        let reset = if !w["reset_at"].is_null() {
+            Some(w["reset_at"].as_u64()?)
+        } else if !w["reset_after_seconds"].is_null() {
+            Some(time.checked_add(w["reset_after_seconds"].as_u64()?)?)
+        } else {
+            None
+        };
+        if reset.is_some_and(|at| at <= time || at > 253_402_300_799) {
+            return None;
+        }
+        let duration_minutes = w["limit_window_seconds"]
+            .as_u64()
+            .filter(|s| *s != 0 && *s % 60 == 0)
+            .and_then(|s| (s / 60).try_into().ok());
+        windows.push(QuotaWindow {
+            used_percent,
+            duration_minutes,
+            resets_at: reset,
+        });
+    }
+    (!windows.is_empty()).then_some(SkydiveQuota::Separate {
+        windows,
+        trial,
+        will_reset,
+    })
+}
+
+async fn skydive_response(
+    proxy: crate::codex_proxy::Mode,
+    auth: &Tokens,
+    id: &Identity,
+) -> Option<Value> {
+    if shared_skydive(id.plan.as_deref()) || matches!(id.plan.as_deref(), Some("free" | "go")) {
+        return None;
+    }
+    // This optional read must never pause monitoring or invalidate the main login.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        read_account(proxy, auth, "wham/usage", &[("source", "skydive")]),
+    )
+    .await
+    .ok()?
+    .ok()
+}
+
+// A CLI can return only the main bucket. Supplement it only from an already
+// verified desktop session for the very same user and workspace.
+pub(crate) async fn cli_skydive(
+    proxy: crate::codex_proxy::Mode,
+    raw: Option<&[u8]>,
+    obs: &crate::model::Observation,
+) -> Option<SkydiveQuota> {
+    if obs.identity_unverified
+        || obs.user_id.is_none()
+        || obs.workspace_id.is_none()
+        || !matches!(obs.state, crate::model::ConnectionState::Connected)
+        || obs.quota.as_ref()?.skydive.is_some()
+    {
+        return None;
+    }
+    let auth = match raw {
+        Some(raw) => serde_json::from_slice::<Auth>(raw).ok()?.tokens,
+        None => session()?,
+    };
+    let id = identity(&auth)?;
+    if id.user_id != obs.user_id
+        || id.workspace_id != obs.workspace_id
+        || !id.email.eq_ignore_ascii_case(obs.email.as_deref()?)
+    {
+        return None;
+    }
+    let source = skydive_response(proxy, &auth, &id).await?;
+    skydive_measurement(&source, &id, now())
 }
 
 pub(crate) fn file_identity(raw: &[u8]) -> Option<Identity> {
@@ -210,6 +341,19 @@ fn parse_expiry(date: &Value) -> Option<u64> {
         .then_some(seconds)
 }
 
+pub(crate) async fn sample_saved(
+    proxy: crate::codex_proxy::Mode,
+    raw: &[u8],
+) -> Result<(Identity, crate::model::Observation), String> {
+    let doc: Auth = serde_json::from_slice(raw).map_err(|_| CHANGED)?;
+    let id = identity(&doc.tokens).ok_or(CHANGED)?;
+    let (result, extra) = tokio::join!(
+        usage_response(proxy, &doc.tokens),
+        skydive_response(proxy, &doc.tokens, &id)
+    );
+    verified_observation(proxy, &doc.tokens, id, result?, extra.as_ref(), false).await
+}
+
 pub(crate) async fn preflight(
     proxy: crate::codex_proxy::Mode,
     raw: &[u8],
@@ -223,16 +367,27 @@ pub(crate) async fn verify_desktop(
     check_team: bool,
 ) -> Result<(Identity, crate::model::Observation), String> {
     let doc: Auth = serde_json::from_slice(raw).map_err(|_| CHANGED)?;
-    let mut id = identity(&doc.tokens).ok_or(CHANGED)?;
+    let id = identity(&doc.tokens).ok_or(CHANGED)?;
+    let value = usage_response(proxy, &doc.tokens).await?;
+    verified_observation(proxy, &doc.tokens, id, value, None, check_team).await
+}
+
+async fn verified_observation(
+    proxy: crate::codex_proxy::Mode,
+    tokens: &Tokens,
+    mut id: Identity,
+    value: Value,
+    extra: Option<&Value>,
+    check_team: bool,
+) -> Result<(Identity, crate::model::Observation), String> {
     // A work account may have no quota windows. Require the online identity,
     // but don't conflate absent quota data with an invalid session.
-    let value = usage_response(proxy, &doc.tokens).await?;
     check_usage_identity(&value, &id)?;
     if check_team {
-        let roster = read_workspaces(proxy, &doc.tokens).await?;
+        let roster = read_workspaces(proxy, tokens).await?;
         id.plan = Some(confirmed_plan(
             &roster,
-            &doc.tokens.account_id,
+            &tokens.account_id,
             value["plan_type"].as_str(),
         )?);
     } else if let Some(plan) = value["plan_type"].as_str() {
@@ -241,8 +396,8 @@ pub(crate) async fn verify_desktop(
     let mut obs = codex::initial_observation(&id);
     obs.last_success_at = Some(obs.checked_at);
     obs.online_verified_at = Some(obs.checked_at);
-    obs.quota = measurement(&value, &id, obs.checked_at).ok();
-    obs.subscription_until = subscription_until(&doc.tokens);
+    obs.quota = measurement(&value, extra, &id, obs.checked_at).ok();
+    obs.subscription_until = subscription_until(tokens);
     Ok((id, obs))
 }
 
@@ -267,8 +422,11 @@ async fn read_account(
     if !params.is_empty() {
         url.query_pairs_mut().extend_pairs(params.iter().copied());
     }
-    let mut response = client
-        .get(url)
+    let mut request = client.get(url);
+    if params.contains(&("source", "skydive")) {
+        request = request.header("x-openai-codex-pricing-chooser", "1");
+    }
+    let mut response = request
         .bearer_auth(auth.access_token.as_str())
         .header("ChatGPT-Account-Id", &auth.account_id)
         .send()
@@ -470,9 +628,10 @@ pub async fn monitor_desktop(
                 .as_ref()
                 .and_then(|o| o.quota.as_ref())
                 .is_some_and(|q| {
-                    q.windows.iter().any(|w| {
-                        w.used_percent >= 100. && w.resets_at.is_some_and(|t| t > now() + 60)
-                    })
+                    !q.skydive_needs_poll(now())
+                        && q.windows.iter().any(|w| {
+                            w.used_percent >= 100. && w.resets_at.is_some_and(|t| t > now() + 60)
+                        })
                 });
         if !allowed || exhausted {
             return Ok(Some(
@@ -482,7 +641,10 @@ pub async fn monitor_desktop(
     }
     // Do not make a foreground switch wait behind network polling.
     drop(_desktop);
-    let result = usage_response(proxy, &auth).await;
+    let (result, extra) = tokio::join!(
+        usage_response(proxy, &auth),
+        skydive_response(proxy, &auth, &id)
+    );
     let _desktop = state.desktop_job.try_lock().map_err(|_| CHANGED)?;
     if !session().is_some_and(|s| {
         s.account_id == auth.account_id
@@ -511,7 +673,7 @@ pub async fn monitor_desktop(
         Err(_) => return Err(FAILED.into()),
     };
     let time = now();
-    let quota = measurement(&v, &id, time)?;
+    let quota = measurement(&v, extra.as_ref(), &id, time)?;
     let mut book = vault.book.clone();
     let row = crate::get_account_mut(&mut book.accounts, target)?;
     if row.observation().is_some_and(|old| old.checked_at > time) {
@@ -601,6 +763,62 @@ mod tests {
         }
     }
     #[test]
+    fn skydive_trial_is_scoped_to_the_verified_workspace() {
+        let id = Identity {
+            email: "a@example.com".into(),
+            user_id: Some("u".into()),
+            workspace_id: Some("w".into()),
+            plan: Some("plus".into()),
+        };
+        let main = json!({"account_id":"w","user_id":"u","rate_limit":{"allowed":false,"limit_reached":true,
+            "primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":500}}});
+        assert!(skydive_measurement(&main, &id, 1).is_none());
+        let mut named = main.clone();
+        named["additional_rate_limits"] = json!([
+            {"limit_name":"other","rate_limit":{"primary_window":{"used_percent":0}}},
+            {"metered_feature":"skydive","rate_limit":{"primary_window":{"used_percent":30}}}
+        ]);
+        let named = measurement(&named, None, &id, 1).unwrap();
+        assert_eq!(
+            serde_json::to_value(named).unwrap()["skydive"]["windows"][0]["usedPercent"],
+            30.0
+        );
+        let mut source = json!({"account_id":"w","user_id":"u","rate_limit":{
+            "primary_window":{"used_percent":24.5,"limit_window_seconds":604800,"is_trial":true,"will_reset":false,"reset_after_seconds":300}}});
+        let quota = measurement(&main, Some(&source), &id, 1).unwrap();
+        let empty = json!({"account_id":"w","user_id":"u"});
+        let trial_only = measurement(&empty, Some(&source), &id, 1).unwrap();
+        assert_eq!(trial_only.status, QuotaStatus::Unknown);
+        assert!(trial_only.windows.is_empty() && trial_only.skydive_needs_poll(1));
+        assert!(measurement(&empty, None, &id, 1).is_err());
+        assert!(quota.skydive_needs_poll(2));
+        assert!(!quota.skydive_needs_poll(301));
+        assert_eq!(quota.status, QuotaStatus::LimitReached);
+        assert_eq!(quota.windows.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&quota).unwrap()["skydive"],
+            json!({
+                "kind":"separate","trial":true,"willReset":false,
+                "windows":[{"durationMinutes":10080,"usedPercent":24.5,"resetsAt":301}]
+            })
+        );
+        source["account_id"] = json!("other");
+        let unchanged = measurement(&main, Some(&source), &id, 1).unwrap();
+        assert!(unchanged.skydive.is_none());
+        assert_eq!(unchanged.status, QuotaStatus::LimitReached);
+        assert!(skydive_measurement(&source, &id, 1).is_none());
+        source["account_id"] = json!("w");
+        source["user_id"] = json!("other");
+        assert!(skydive_measurement(&source, &id, 1).is_none());
+        source["user_id"] = json!("u");
+        source["rate_limit"]["primary_window"]["used_percent"] = json!(101);
+        assert!(skydive_measurement(&source, &id, 1).is_none());
+        source["rate_limit"]["primary_window"]["used_percent"] = json!(0);
+        source["rate_limit"]["primary_window"]["reset_after_seconds"] = Value::Null;
+        assert!(skydive_measurement(&source, &id, 1).is_some());
+    }
+
+    #[test]
     fn isolated_measurements_check_identity_and_windows() {
         let jwt = |v: Value| {
             Zeroizing::new(format!(
@@ -627,12 +845,12 @@ mod tests {
             &id
         )
         .is_err());
-        let q = measurement(&data, &id, 1).unwrap();
+        let q = measurement(&data, None, &id, 1).unwrap();
         assert_eq!(q.status, QuotaStatus::Available);
         assert_eq!(q.windows[0].duration_minutes, Some(300));
         assert_eq!(q.windows[1].duration_minutes, Some(10080));
-        assert!(measurement(&data, &id, 410).is_err());
+        assert!(measurement(&data, None, &id, 410).is_err());
         data["user_id"] = json!("other");
-        assert!(measurement(&data, &id, 1).is_err());
+        assert!(measurement(&data, None, &id, 1).is_err());
     }
 }

@@ -14,7 +14,7 @@ import {
 import { invoke } from '@tauri-apps/api/core';
 import { createContext, FormEvent, ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Account, AccountInput, availabilityLabels, Code, connectionLabels, connectionState, detectedPlan, effectiveStatus, factorLabels, formatDate, FingerprintJob, FingerprintRecord, isManuallyUnavailable, LoginStage, localDateTime,
+  Account, AccountInput, availabilityLabels, Code, connectionLabels, connectionState, detectedPlan, displayObservation, effectiveStatus, factorLabels, formatDate, FingerprintJob, FingerprintRecord, isManuallyUnavailable, LoginStage, localDateTime,
   desktopAccessBlock, manualStatusSummary, planGroup, planName, plans, rebindLabels, seconds, Settings, subscriptionExpiryDate, subscriptionLifetime, Unlocked,
 } from './domain';
 import { AccountAvatar } from './account-avatar';
@@ -27,29 +27,44 @@ export function Brand() {
     <div><strong>账号簿</strong><span>Account Desk</span></div></div>;
 }
 
-export function Button({children, kind = 'secondary', className = '', ...props}:
+export function Button({children, kind = 'secondary', className = '', title, ...props}:
   React.ButtonHTMLAttributes<HTMLButtonElement> & {kind?: 'primary' | 'secondary' | 'ghost' | 'danger'; children: ReactNode}) {
-  return <button type="button" {...props} className={`button button-${kind} ${className}`}>{children}</button>;
+  return <button type="button" {...props} data-hint={title ?? (className.includes('icon-button') ? props['aria-label'] : undefined)} className={`button button-${kind} ${className}`}>{children}</button>;
 }
 
 export function Pill({tone = 'neutral', children, dot = false, title}: {tone?: string; children: ReactNode; dot?: boolean; title?: string}) {
-  return <span className={`pill tone-${tone}`} title={title}>{dot && <i />}{children}</span>;
+  return <span className={`pill tone-${tone}`} data-hint={title}>{dot && <i />}{children}</span>;
 }
 
 export function PlanPill({account}: {account: Account}) {
   const detected = detectedPlan(account);
   const group = planGroup(account);
+  const verifiedAt = detected && displayObservation(account)?.onlineVerifiedAt;
   return <span className={`pill plan-${group}`}
-    title={detected ? 'Codex 检测到的套餐' : '账号档案中的套餐'}>{detected ? planName(detected) : plans[account.plan]}</span>;
+    data-hint-heading="账号套餐" data-hint-rows={JSON.stringify([
+      ['套餐',detected ? planName(detected) : plans[account.plan]],
+      ['来源',detected ? 'Codex 核验' : '账号档案'],
+      ['最近核验',verifiedAt ? formatDate(verifiedAt,true) : null],
+    ])}>{detected ? planName(detected) : plans[account.plan]}</span>;
 }
 
 export function StatusPill({account, now}: {account: Account; now: number}) {
   const status = effectiveStatus(account, now);
-  const manual = isManuallyUnavailable(account) || !account.observed;
-  const hint = account.availability==='frozen'
-    ? (account.freezeUntil?freezeDescription(account.freezeUntil,now):'冻结中，需手动解除')
-    : manual ? '手动状态' : 'Codex 核验状态';
-  return <Pill dot tone={status.tone} title={hint}>{status.label}</Pill>;
+  const reading = displayObservation(account, now);
+  if (isManuallyUnavailable(account) || (!account.observed && !reading)) {
+    const hint = account.availability === 'frozen'
+      ? (account.freezeUntil ? freezeDescription(account.freezeUntil,now) : '冻结中，需手动解除')
+      : '手动状态';
+    return <Pill dot tone={status.tone} title={hint}>{status.label}</Pill>;
+  }
+  const note = status.kind === 'reauth' ? '请在账号详情中重新登录 Codex。'
+    : status.kind === 'limitReached' ? '查看额度概览可核对各周期的重置时间。'
+    : status.label === '额度不足' ? '5 小时额度不足 10% 或每周额度不足 5%。'
+    : account.pendingDisconnect ? '请核对账号的断开状态。' : undefined;
+  return <span className={'pill tone-'+status.tone} data-hint-heading="账号状态" data-hint-rows={JSON.stringify([
+    ['当前状态',status.label],['来源',reading?.verifiedBy || 'Codex 核验状态'],
+    ['最近核验',reading?.onlineVerifiedAt && formatDate(reading.onlineVerifiedAt,true)],
+  ])} data-hint-note={note}><i/>{status.label}</span>;
 }
 
 export function RebindPill({account}: {account: Account}) {
@@ -58,22 +73,27 @@ export function RebindPill({account}: {account: Account}) {
 
 export function ConnectionPill({account}: {account: Account}) {
   const local = useContext(LocalAccount) === account.id;
-  if (account.pendingEmail) return <Pill tone="warm">换绑待核对</Pill>;
-  if (account.pendingDisconnect) return <Pill tone="warm">断开待核对</Pill>;
+  if (account.pendingEmail) return <Pill tone="warm" title="请在账号详情中核对换绑后的邮箱">换绑待核对</Pill>;
+  if (account.pendingDisconnect) return <Pill tone="warm" title="请在账号详情中核对断开状态">断开待核对</Pill>;
   const status = connectionState(account);
   if (account.cliNeedsLogin && account.desktopCurrent && status === 'connected')
-    return <span className="plain-indicator text-good" title="本机桌面登录已核验，独立 CLI 需重新登录"><i/>本机登录中</span>;
-  if (status === 'connected' && account.observed?.identityUnverified) return <Pill tone="warm">身份待核对</Pill>;
+    return <span className="plain-indicator text-good" data-hint="本机桌面登录已核验，独立 CLI 需重新登录"><i/>本机登录中</span>;
+  if (status === 'connected' && account.observed?.identityUnverified) return <Pill tone="warm" title="目前仅匹配邮箱，账号身份尚未核验">身份待核对</Pill>;
   if(!local && (account.desktopSaved || account.instanceReady) && !isManuallyUnavailable(account)){
-    if(account.desktopIssue)return <span className="plain-indicator text-warm" title={account.desktopIssue}><i/>额度待核验</span>;
-    return <span className="plain-indicator text-good" title={`本机已保存授权 · 上次核验 ${formatDate(account.observed?.onlineVerifiedAt,true)}`}><i/>{account.observed?.onlineVerifiedAt?'已授权':'已保存'}</span>;
+    if(account.desktopIssue)return <span className="plain-indicator text-warm" data-hint={account.desktopIssue}><i/>额度待核验</span>;
+    return <span className="plain-indicator text-good" data-hint-heading="Codex 连接"
+      data-hint-rows={JSON.stringify([['授权状态','本机已保存授权'],['最近核验',account.observed?.onlineVerifiedAt ? formatDate(account.observed.onlineVerifiedAt,true) : '尚未核验']])}><i/>{account.observed?.onlineVerifiedAt?'已授权':'已保存'}</span>;
   }
   if (!account.linkProfile) {
-    return <span className="plain-indicator" title={local?'正在使用本机 Codex，未连接独立 CLI':status?'保留上次核验的历史额度，未连接独立 CLI':undefined}><i />{local?'本机登录中':'未连接'}</span>;
+    return <span className="plain-indicator" data-hint={local?'正在使用本机 Codex，未连接独立 CLI':status?'保留上次核验的历史额度，未连接独立 CLI':'尚未连接独立 CLI，可在账号详情中授权'}><i />{local?'本机登录中':'未连接'}</span>;
   }
-  if (!status) return <span className="plain-indicator"><i />未连接</span>;
+  if (!status) return <span className="plain-indicator" data-hint="已关联独立 CLI，尚未取得核验结果"><i />未连接</span>;
   const tone = status === 'connected' ? 'good' : status === 'unreachable' ? 'bad' : 'warm';
-  return <span className={`plain-indicator text-${tone}`}><i />{connectionLabels[status]}</span>;
+  return <span className={`plain-indicator text-${tone}`} data-hint-heading="Codex 连接"
+    data-hint-rows={JSON.stringify([
+      ['状态',connectionLabels[status]],['连接方式',local ? '本机登录' : '独立 CLI'],
+      ['最近核验',account.observed?.onlineVerifiedAt ? formatDate(account.observed.onlineVerifiedAt,true) : '尚未核验'],
+    ])} data-hint-note={status !== 'connected' ? account.observed?.detail : undefined}><i />{connectionLabels[status]}</span>;
 }
 
 // Keep an integer generation attached to the family (Luna 4), while
@@ -101,7 +121,7 @@ export function FingerprintPill({fingerprint}: {fingerprint: Account['fingerprin
   const tone = !fingerprint ? 'idle' : status==='ok' ? fingerprintFamily(fingerprint)
     : status==='overloaded'||status==='timeout' ? 'wait' : 'error';
   const title = fingerprint ? '模型指纹 · '+label+' · '+formatDate(fingerprint.detectedAt,true) : '尚未运行模型指纹测试';
-  return <span className="fingerprint-indicator" data-result={tone} title={title} aria-label={'模型指纹 '+label}>
+  return <span className="fingerprint-indicator" data-result={tone} data-hint={title} aria-label={'模型指纹 '+label}>
     <Fingerprint size={17} strokeWidth={1.8} aria-hidden="true"/><span>{label}</span>
   </span>;
 }
@@ -110,23 +130,23 @@ function subscriptionBadge(account: Account, now: number) {
   const {expiresAt} = subscriptionLifetime(account, now);
   if (expiresAt === null) {
     return account.subscriptionSource === 'free'
-      ? {tone:'neutral', label:'免费', detail:'无有效付费订阅'}
-      : {tone:'neutral', label:'—', detail:'暂无订阅到期日'};
+      ? {tone:'neutral', label:'免费', expiresAt, state:'无有效付费订阅', detail:'无有效付费订阅'}
+      : {tone:'neutral', label:'—', expiresAt, state:'暂无订阅到期日', detail:'暂无订阅到期日'};
   }
   const detail = (account.subscriptionUntil ? '订阅到期 ' : '预计到期 ') + formatDate(expiresAt, true);
   const days = Math.ceil(Math.abs(expiresAt - now) / 86400);
   if (expiresAt <= now) {
     const overdue = days ? '已逾期 ' + days + ' 天' : '已到期';
-    return {tone:'expired', label:-days + ' 天', detail:overdue + ' · ' + detail};
+    return {tone:'expired', label:-days + ' 天', expiresAt, state:overdue, detail:overdue + ' · ' + detail};
   }
   const tone = days < 2 ? 'critical' : days <= 7 ? 'warning' : 'healthy';
-  return {tone, label:days + ' 天', detail};
+  return {tone, label:days + ' 天', expiresAt, state:'剩余 ' + days + ' 天', detail};
 }
 
 export function SubscriptionButton({account, now, queryingId, busy, refresh}: {
   account: Account; now: number; queryingId: string | null; busy: boolean; refresh: () => void;
 }) {
-  const {tone, label, detail} = subscriptionBadge(account, now);
+  const {tone, label, detail, expiresAt, state} = subscriptionBadge(account, now);
   const loading = queryingId === account.id;
   const blocked = desktopAccessBlock(account)
     || (!(account.desktopSaved || account.desktopCurrent || account.instanceReady) && '请先授权 Codex 或核验本机登录')
@@ -136,7 +156,13 @@ export function SubscriptionButton({account, now, queryingId, busy, refresh}: {
     blocked || '点击刷新订阅'].filter(Boolean).join(' · ');
   const Icon = loading ? LoaderCircle : CalendarDays;
   return <button type="button" className="quick-subscription" data-tone={tone} aria-busy={loading}
-    aria-label={'刷新订阅 '+account.number} aria-description={label+' · '+tip} title={tip} aria-disabled={!!blocked}
+    aria-label={'刷新订阅 '+account.number} aria-description={label+' · '+tip} aria-disabled={!!blocked}
+    data-hint-heading="订阅期限" data-hint-rows={JSON.stringify([
+      ['状态',state],
+      [account.subscriptionUntil ? '订阅到期' : '预计到期',expiresAt && formatDate(expiresAt,true)],
+      ['同步设备',account.subscriptionDevice],
+      ['上次刷新',account.subscriptionCheckedAt && formatDate(account.subscriptionCheckedAt,true)],
+    ])} data-hint-note={blocked || '点击刷新订阅'}
     onPointerDown={event=>event.stopPropagation()}
     onClick={event=>{event.stopPropagation(); if (!blocked) refresh();}}>
     <Icon size={17} strokeWidth={1.8} className={loading?'spin':undefined} aria-hidden="true"/>
@@ -221,7 +247,7 @@ export function Modal({title, caption, children, close, variant = '', onPresent}
     onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal-frame">
-      <div className="modal-heading"><h2>{title}</h2>{caption&&<span className="editor-caption" title={caption}>{caption}</span>}<Button kind="ghost" className="icon-button" aria-label="关闭" onClick={close}><X size={19}/></Button></div>
+      <div className="modal-heading"><h2>{title}</h2>{caption&&<span className="editor-caption" data-hint={caption}>{caption}</span>}<Button kind="ghost" className="icon-button" aria-label="关闭" onClick={close}><X size={19}/></Button></div>
       {children}
     </div>
     {activeNotice}
@@ -356,7 +382,7 @@ function CredentialField({kind, value, disabled, placeholder, onChange}: {
       <input id={id} type={visible && !disabled ? 'text' : 'password'} value={value} disabled={disabled}
         autoComplete={kind === 'password' ? 'new-password' : 'off'} autoCapitalize="off" spellCheck={false}
         maxLength={kind === 'password' ? 4096 : 512} placeholder={placeholder} onChange={e => onChange(e.target.value)}/>
-      <button type="button" title={toggle} aria-label={toggle} aria-controls={id} aria-pressed={visible}
+      <button type="button" data-hint={toggle} aria-label={toggle} aria-controls={id} aria-pressed={visible}
         disabled={disabled} onMouseDown={e => e.preventDefault()} onClick={() => setVisible(show => !show)}>
         {visible ? <EyeOff size={17}/> : <Eye size={17}/>}
       </button>
@@ -664,7 +690,7 @@ export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError,
           {!unavailable && observation?.state === 'unreachable' && <p className="connection-note">{autoRefresh ? '自动重试至少间隔 15 分钟。' : '已关闭自动刷新。'}网络恢复后可手动刷新。</p>}
           {!unavailable && observation && <div className="detail-quota"><QuotaMeter account={account} now={quotaNow}/></div>}
           {savedDesktop && !desktopLogin && account.desktopIssue && <p className="connection-note" role="status">{account.desktopIssue} 显示上次成功核验的数据。</p>}
-          {(account.subscriptionUntil || account.subscriptionSource==='free') && <p title={account.subscriptionCheckedAt?'订阅查询于 '+formatDate(account.subscriptionCheckedAt,true):'来自上次登录授权'}>
+          {(account.subscriptionUntil || account.subscriptionSource==='free') && <p data-hint={account.subscriptionCheckedAt?'订阅查询于 '+formatDate(account.subscriptionCheckedAt,true):'来自上次登录授权'}>
             {account.subscriptionSource==='free'?'当前无有效付费订阅':`订阅有效至 ${formatDate(account.subscriptionUntil,true)} · ${subscriptionLabel}`}</p>}
           {(savedDesktop || desktopLogin || (account.linkProfile && observation && observation.state!=='reauth')) && !signingIn && <div className="connection-actions">
             <Button disabled={busyAny || unavailable || refreshing} onClick={refresh}><RefreshCw size={15}/>{refreshing ? '检查中…' : savedDesktop?'刷新额度':account.linkProfile ? '刷新' : '刷新本机额度'}</Button>
@@ -894,7 +920,7 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
       <div className="settings-row theme-choice">
         <label htmlFor="interface-theme">界面主题</label>
         <div className="theme-samples" role="group" aria-label="主题预览">
-          {themes.map(({id, name}) => <button key={id} type="button" data-swatch={id} title={name}
+          {themes.map(({id, name}) => <button key={id} type="button" data-swatch={id} data-hint={name}
             aria-label={`预览${name}`} aria-pressed={theme===id} onClick={()=>setTheme(id)}/>)}
         </div>
         <span className="select-wrap">
@@ -943,7 +969,7 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
             <input type="checkbox" disabled={!!busy} checked={selection.includes(row.id)}
               onChange={e => setSettings({...settings, autoRefreshAccounts: e.target.checked ?
                 [...selection, row.id].sort() : selection.filter(id => id !== row.id)})}/>
-            <span title={row.email}>{row.number} · {row.email}</span>
+            <span data-hint={row.email}>{row.number} · {row.email}</span>
             <small>{row.pendingDisconnect ? '断开待核对' : isManuallyUnavailable(row) ? (row.availability==='frozen'?'冻结中':'已停用') :
               row.observed?.state === 'reauth' || row.observed?.state === 'identityMismatch' ? '已暂停' :
               row.linkProfile || row.desktopSaved || row.instanceReady ? '' : '未连接'}</small>

@@ -68,7 +68,7 @@ export function AccountLabels({account,owner,color,login}:{account:Account;owner
   const [open,show]=useState(false);
   const timer=useRef<number|undefined>(undefined);
   function reveal(){window.clearTimeout(timer.current);show(true);}
-  function hide(){timer.current=window.setTimeout(()=>show(false),170);}
+  function hide(){window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>show(false),170);}
   useEffect(()=>()=>window.clearTimeout(timer.current),[]);
   useLayoutEffect(()=>{
     if(!open || !panel.current || !anchor.current)return;
@@ -87,19 +87,22 @@ export function AccountLabels({account,owner,color,login}:{account:Account;owner
     }
     position();
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape')show(false);};
+    const dismiss = () => show(false);
+    window.addEventListener('blur',dismiss);
     window.addEventListener('resize',position);
     window.addEventListener('scroll',position,true);
     window.addEventListener('keydown',key);
     return ()=>{
+      window.removeEventListener('blur',dismiss);
       window.removeEventListener('resize',position);
       window.removeEventListener('scroll',position,true);
       window.removeEventListener('keydown',key);
     };
   },[open,extra]);
-  const badge=(tag:string)=><span key={tag} className="label-chip" data-tone={tone(tag)} title={tag}>{tag}</span>;
+  const badge=(tag:string)=><span key={tag} className="label-chip" data-tone={tone(tag)} data-hint={tag}>{tag}</span>;
   const number=(full=false)=><span className={'account-number '+(account.deviceName?'team-number':'personal-number')}
-    style={account.deviceName?teamNumberStyle(color):undefined} title={source+' · '+account.number}><span className="number-owner">{source} </span>{full?account.number:compactNumber(account.number)}</span>;
-  const mark=login&&<span className="login-chip" style={teamNumberStyle(login.color||'#13865f')} title={login.title} aria-label={login.title}>{login.label}</span>;
+    style={account.deviceName?teamNumberStyle(color):undefined} data-hint={source+' · '+account.number}><span className="number-owner">{source} </span>{full?account.number:compactNumber(account.number)}</span>;
+  const mark=login&&<span className="login-chip" style={teamNumberStyle(login.color||'#13865f')} data-hint={login.title} aria-label={login.title}>{login.label}</span>;
   return <small ref={line} className="account-labels">
     {number()}{mark}{labels.slice(0,visible).map(badge)}
     {labels.length>0&&<span className="label-probes" aria-hidden="true">
@@ -165,9 +168,9 @@ export function TagEditor({account,number,items,presets,onItems,onPresets,legacy
     </div>
     <div className="preset-list">{options.map(tag=><div key={tag} className="preset-choice">
       <button type="button" aria-pressed={items.includes(tag)} data-tone={tone(tag)}
-        title={items.includes(tag)?'从当前账号移除':'添加到当前账号'}
+        data-hint={items.includes(tag)?'从当前账号移除':'添加到当前账号'}
         onClick={()=>toggle(tag)}>{items.includes(tag)&&<Check size={13}/>}{tag}</button>
-      {presets.includes(tag)&&<button type="button" className="remove-preset" title="删除预设，保留已添加的标签"
+      {presets.includes(tag)&&<button type="button" className="remove-preset" data-hint="删除预设，保留已添加的标签"
         aria-label={'删除预设 '+tag} onClick={()=>removePreset(tag)}><Trash2 size={13}/></button>}
     </div>)}</div>
     {presets.some(t=>!isShortTag(t))&&<div className="legacy-presets">
@@ -191,7 +194,7 @@ export function TagEditor({account,number,items,presets,onItems,onPresets,legacy
       {items.map((tag,i)=><div key={tag} className="selected-tag" data-index={i}
           data-overflow={i>=2} data-drop={drag?.to===i}>
         <button type="button" className="tag-grip" aria-label={'调整顺序 '+tag}
-          title="拖动排序，或用左右键移动，按 Delete 移除"
+          data-hint="拖动排序，或用左右键移动，按 Delete 移除"
           onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);setDrag({from:i,to:i});}}
           onPointerMove={e=>{
             if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;
@@ -204,7 +207,7 @@ export function TagEditor({account,number,items,presets,onItems,onPresets,legacy
             if(e.key==='Delete'){e.preventDefault();toggle(tag);}
             if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(i,i+(e.key==='ArrowLeft'?-1:1));}
           }}><GripVertical size={13}/>{tag}</button>
-        <button type="button" className="remove-tag" title="从当前账号移除"
+        <button type="button" className="remove-tag" data-hint="从当前账号移除"
           aria-label={'移除标签 '+tag} onClick={()=>toggle(tag)}><X size={13}/></button>
       </div>)}
     </div>

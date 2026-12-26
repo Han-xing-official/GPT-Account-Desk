@@ -31,7 +31,7 @@
 .device-confirm p {margin:0 0 12px}
 .device-ticket input {margin-bottom:12px;font-family:Consolas,monospace}
 .device-alert {padding:14px 18px;color:var(--ink);border-left:4px solid #d58838}
-.table-id .account-number[title] {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table-id .account-number[data-hint] {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:940px){.device-grid{grid-template-columns:minmax(0,1fr)}}
 
 .device-roster {display:grid;gap:7px;max-height:208px;overflow:auto}

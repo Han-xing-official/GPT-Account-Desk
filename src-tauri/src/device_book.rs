@@ -4807,6 +4807,7 @@ pub(crate) mod tests {
             at: 100,
             quota: crate::quota::Quota {
                 windows: vec![],
+                skydive: None,
                 reset_cards: Some(1),
                 cards_checked_at: Some(100),
                 next_card_expiry: None,
@@ -5399,6 +5400,7 @@ pub(crate) mod tests {
             at,
             quota: Quota {
                 windows: vec![],
+                skydive: None,
                 reset_cards: cards,
                 cards_checked_at: None,
                 next_card_expiry: cards.filter(|count| *count > 0).map(|_| 100),

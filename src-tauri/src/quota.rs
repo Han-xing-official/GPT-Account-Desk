@@ -21,6 +21,8 @@ pub struct QuotaWindow {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Quota {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skydive: Option<SkydiveQuota>,
     pub windows: Vec<QuotaWindow>,
     pub reset_cards: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,7 +33,48 @@ pub struct Quota {
     pub status: QuotaStatus,
 }
 
+// Keep the Skydive allowance out of Codex availability, usage history and reset pairs.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SkydiveQuota {
+    Shared,
+    Separate {
+        windows: Vec<QuotaWindow>,
+        trial: bool,
+        will_reset: Option<bool>,
+    },
+}
+
+pub fn shared_skydive(plan: Option<&str>) -> bool {
+    matches!(
+        plan.unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "pro"
+            | "prolite"
+            | "promax"
+            | "pro100"
+            | "pro200"
+            | "pro500"
+            | "self_serve_business_prolite"
+    )
+}
+
 impl Quota {
+    pub fn skydive_needs_poll(&self, time: u64) -> bool {
+        matches!(&self.skydive, Some(SkydiveQuota::Separate { windows, will_reset, .. })
+        if windows.iter().any(|w| match w.resets_at {
+            Some(t) if t <= time => *will_reset != Some(false),
+            Some(t) if t <= time + 60 && *will_reset != Some(false) => true,
+            _ => w.used_percent < 100.,
+        }))
+    }
+
     pub(crate) fn retain_card_inventory(
         &mut self,
         at: u64,
@@ -234,6 +277,34 @@ pub fn contradictory_empty_usage(response: &Value) -> bool {
         })
 }
 
+fn cli_skydive(response: &Value) -> Option<SkydiveQuota> {
+    let named = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("skydive"))
+    };
+    let bucket = response["rateLimitsByLimitId"]
+        .as_object()
+        .and_then(|map| {
+            map.iter()
+                .find(|(key, v)| {
+                    key.eq_ignore_ascii_case("skydive")
+                        && (v["limitId"].is_null() || named(&v["limitId"]))
+                })
+                .map(|(_, v)| v)
+        })
+        .or_else(|| named(&response["rateLimits"]["limitId"]).then_some(&response["rateLimits"]))?;
+    let windows: Vec<_> = [&bucket["primary"], &bucket["secondary"]]
+        .into_iter()
+        .filter(|w| w["usedPercent"].as_f64().is_some_and(|n| n <= 100.))
+        .filter_map(window)
+        .collect();
+    (!windows.is_empty()).then_some(SkydiveQuota::Separate {
+        windows,
+        trial: bucket["isTrial"] == true,
+        will_reset: bucket["willReset"].as_bool(),
+    })
+}
+
 pub fn read(response: &Value) -> Option<QuotaReport> {
     let main = &response["rateLimitsByLimitId"]["codex"];
     let fallback = &response["rateLimits"];
@@ -316,6 +387,7 @@ pub fn read(response: &Value) -> Option<QuotaReport> {
     Some(QuotaReport {
         plan,
         quota: Quota {
+            skydive: cli_skydive(response),
             windows,
             reset_cards,
             cards_checked_at: None,
@@ -371,6 +443,26 @@ mod tests {
         assert_eq!(report.quota.reset_cards, Some(3));
         assert_eq!(report.quota.next_card_expiry, Some(1900000000));
         assert_eq!(report.quota.card_expiries, [1900000000, 1950000000]);
+    }
+
+    #[test]
+    fn skydive_cannot_replace_codex_or_exhaust_its_windows() {
+        let mut data = json!({"rateLimitsByLimitId":{
+            "codex":{"primary":{"usedPercent":15,"windowDurationMins":300}},
+            "skydive":{"primary":{"usedPercent":100,"windowDurationMins":10080}}
+        }});
+        let q = read(&data).unwrap().quota;
+        assert_eq!(q.status, QuotaStatus::Available);
+        assert_eq!(q.windows.len(), 1);
+        assert!(!q.skydive_needs_poll(1));
+        assert!(matches!(q.skydive, Some(SkydiveQuota::Separate { .. })));
+        data["rateLimitsByLimitId"]["skydive"]["limitId"] = json!("other");
+        assert!(read(&data).unwrap().quota.skydive.is_none());
+        data["rateLimitsByLimitId"]["codex"] = Value::Null;
+        assert!(read(&data).is_none());
+        assert!(shared_skydive(Some("ProMax")));
+        assert!(!shared_skydive(Some("plus")));
+        assert!(!shared_skydive(Some("business")));
     }
 
     #[test]

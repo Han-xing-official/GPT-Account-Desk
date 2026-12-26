@@ -16,7 +16,7 @@ export function TokenFlow({totals, range}: {totals?: Totals; range: string}) {
   const label = selected === null ? 'Token 总量' : channels[selected].label;
   return <header className="page-header token-hero">
     <div className="token-readout"><h1>用量统计</h1><p>{range} · {label}</p>
-      <strong key={label} title={value?.toString()}>{value == null ? '—' : integer.format(value)}</strong>
+      <strong key={label} data-hint={value?.toString()}>{value == null ? '—' : integer.format(value)}</strong>
       <small>{selected === null ? '输入与输出 Token 合计' : total ? '占总量 '+(100*values[selected]/total).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%' : '当前范围暂无占比'}</small>
     </div>
     <div className="flow-map" role="group" aria-label="Token 流向">

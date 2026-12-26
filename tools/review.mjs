@@ -80,7 +80,7 @@ if (mode === 'seed') {
   await details.getByText(/^\d{3} \d{3}$/).waitFor();
   await page.keyboard.press('Escape');
 
-  const from = page.getByTitle('查看 next@example.com 的用量收据');
+  const from = page.locator('[data-hint="查看 next@example.com 的用量收据"]');
   const top = page.locator('tbody tr[data-row]').first();
   await from.scrollIntoViewIfNeeded();
   const start = await from.boundingBox();

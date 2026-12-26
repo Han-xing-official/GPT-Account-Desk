@@ -6,8 +6,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { FormEvent, useEffect, useState } from 'react';
 import {
   formatDate, planName, plans, type TeamCandidate, type TeamAccount, type TeamEvent,
-  type TeamObservation, type TeamQuota, type TeamView,
+  type TeamObservation, type TeamView,
 } from './domain';
+import { QuotaReadings } from './quota-ui';
 import { Button, Modal, Pill } from './ui';
 import { observationStatus, usageSummary } from './team-usage';
 import { TeamAdvanced, sharingPreferences } from './team-advanced';
@@ -64,23 +65,6 @@ function observationStale(observation: TeamObservation | null, now: number) {
     !!observation.quota?.windows.some(window => window.resetsAt != null && window.resetsAt <= now);
 }
 
-function durationLabel(minutes: number | null, index: number, compact = false) {
-  if (!minutes) return index ? '次级' : '主要';
-  if (minutes === 10080) return compact ? '7d' : '每周';
-  if (minutes % 1440 === 0) return compact ? minutes / 1440 + 'd' : minutes / 1440 + ' 天';
-  if (minutes % 60 === 0) return compact ? minutes / 60 + 'h' : minutes / 60 + ' 小时';
-  return compact ? minutes + 'm' : minutes + ' 分钟';
-}
-
-function untilLabel(at: number | null, now: number) {
-  if (!at) return '—';
-  if (at <= now) return '待刷新';
-  const minutes = Math.max(1, Math.ceil((at - now) / 60));
-  if (minutes >= 1440) return Math.floor(minutes / 1440) + 'd';
-  if (minutes >= 60) return Math.floor(minutes / 60) + 'h';
-  return minutes + 'm';
-}
-
 function eventAccount(event: TeamEvent): {label?: string; owner?: string} {
   if (!event.payload || typeof event.payload !== 'object') return {};
   const payload = event.payload as Record<string, unknown>;
@@ -90,33 +74,12 @@ function eventAccount(event: TeamEvent): {label?: string; owner?: string} {
   };
 }
 
-function TeamQuotaBars({quota, now, stale}: {quota: TeamQuota | null; now: number; stale: boolean}) {
-  if (!quota || !quota.windows.length) return <span className="quota-empty">未共享额度</span>;
-  return <div className={`quota-meter quota-compact team-quota ${stale ? 'quota-stale' : ''}`}>
-    {quota.windows.map((window, index) => {
-      const remaining = Math.max(0, Math.min(100, Math.round((100 - window.usedPercent) * 10) / 10));
-      const label = durationLabel(window.durationMinutes, index);
-      return <span className="quota-line" key={index}
-        title={`${label} · 已用 ${Math.round(window.usedPercent)}%${window.resetsAt ? ` · 重置 ${formatDate(window.resetsAt, true)}` : ''}`}>
-        <span className="quota-duration">{durationLabel(window.durationMinutes, index, true)}</span>
-        <progress className={remaining <= 10 ? 'quota-low' : remaining <= 25 ? 'quota-warm' : ''}
-          aria-label={`${label}剩余 ${remaining}%`} max={100} value={remaining}/>
-        <strong>{remaining}%</strong>
-        <span className="quota-reset">{untilLabel(window.resetsAt, now)}</span>
-      </span>;
-    })}
-    {quota.resetCards != null && quota.resetCards > 0 && <span className="team-quota-cards">
-      重置卡 {quota.resetCards} 张{quota.nextCardExpiry ? ` · 最近到期 ${formatDate(quota.nextCardExpiry, true)}` : ''}
-    </span>}
-    {stale && <small className="quota-history">上次记录</small>}
-  </div>;
-}
-
 function TeamAccountRow({account, team, linked, numbers, now, onDelete}: {account: TeamAccount; team: TeamView; numbers: string[]; linked: boolean; now: number; onDelete?: () => void}) {
   const usage = usageSummary(team, account.remoteId);
   const observation = account.latest;
   const status = observationStatus(observation);
   const stale = observationStale(observation, now);
+  const quota = observation?.quota;
   return <li className="team-account">
     <div className="team-account-head">
       {numbers.length > 0 && <small>{numbers.join("、")}</small>}
@@ -138,7 +101,14 @@ function TeamAccountRow({account, team, linked, numbers, now, onDelete}: {accoun
       {account.canDelete && onDelete && <Button kind="ghost" className="team-delete-button" onClick={onDelete}>
         <Trash2 size={14}/> 从团队删除</Button>}
     </div>
-    <TeamQuotaBars quota={observation?.quota ?? null} now={now} stale={stale}/>
+    {quota?.windows.length ? <div className="team-quota">
+      <QuotaReadings quota={quota} now={now} compact stale={stale}
+        source={observation?.sourceUser} verifiedAt={observation?.onlineVerifiedAt}>
+        {!!quota.resetCards && <span className="team-quota-cards">
+          重置卡 {quota.resetCards} 张{quota.nextCardExpiry ? ' · 最近到期 ' + formatDate(quota.nextCardExpiry, true) : ''}
+        </span>}
+      </QuotaReadings>
+    </div> : <span className="quota-empty">未共享额度</span>}
   </li>;
 }
 
@@ -260,11 +230,11 @@ export function TeamPage({view, switchAccount, accounts = [], now, busy, refresh
         <div className="team-status-lead">
           <div>
             {modern && <h1>团队</h1>}
-            <strong title={team.teamName || undefined}>{team.teamName || '团队未命名'}</strong>
+            <strong data-hint={team.teamName || undefined}>{team.teamName || '团队未命名'}</strong>
             <Pill dot tone={status.tone}>{status.label}</Pill>
           </div>
           {!modern && <div className="team-status-member">
-            <span title={team.userName || undefined}>{team.userName ? `成员 ${team.userName}` : '尚未获取成员身份'}</span>
+            <span data-hint={team.userName || undefined}>{team.userName ? `成员 ${team.userName}` : '尚未获取成员身份'}</span>
             {team.userName && roles[team.role] && <span className="team-status-role">
               <ShieldCheck size={13} aria-hidden="true"/>{roles[team.role]}
             </span>}
@@ -272,7 +242,7 @@ export function TeamPage({view, switchAccount, accounts = [], now, busy, refresh
         </div>
         <div className="team-status-sync">
           {team.connected && <span><Radio size={15} aria-hidden="true"/>{team.streaming ? '实时通知' : '定时轮询'}</span>}
-          <span title={team.lastSyncAt ? syncStamp : undefined}><Clock3 size={14} aria-hidden="true"/>
+          <span data-hint={team.lastSyncAt ? syncStamp : undefined}><Clock3 size={14} aria-hidden="true"/>
             {team.lastSyncAt && '最近同步'}<b>{lastSync}</b>
           </span>
         </div>

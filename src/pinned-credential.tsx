@@ -55,7 +55,7 @@ export function PinnedCredential() {
   const remaining = Math.min(30, Math.max(0, (expiresAt ?? clock) - clock));
   function copyButton(kind: CredentialKind) {
     const label = '复制' + labels[kind];
-    return <button className="credential-copy" aria-label={label} title={label}
+    return <button className="credential-copy" aria-label={label} data-hint={label}
       disabled={!credentials?.[kind] || (kind === 'totp' && codeExpired)} onClick={()=>copy(kind)}>
       {copied === kind ? <Check size={16}/> : <Clipboard size={15}/>}
     </button>;
@@ -63,7 +63,7 @@ export function PinnedCredential() {
   return <main className="pinned-credential">
     <header className="pinned-credential-header" data-tauri-drag-region>
       <h1 data-tauri-drag-region><ProductMark size={21} flat/> 置顶登录凭据</h1>
-      <button className="credential-close" aria-label="关闭置顶窗口"
+      <button className="credential-close" aria-label="关闭置顶窗口" data-hint="关闭置顶窗口"
         onClick={() => void invoke('close_pinned_credential').catch(reason => setError(String(reason)))}><X size={16}/></button>
     </header>
     <section className="credential-code" aria-label={labels.totp}>
@@ -71,7 +71,7 @@ export function PinnedCredential() {
         <strong className="code-digits" data-present={!!credentials?.totp && !codeExpired}>
           {codeExpired ? '更新中…' : credentials?.totp ?? (credentials ? '未保存' : '—')}</strong></div>
       <div className="code-actions">
-        {expiresAt != null && !codeExpired && <div className="code-clock" title={remaining+' 秒后更新'}>
+        {expiresAt != null && !codeExpired && <div className="code-clock" data-hint={remaining+' 秒后更新'}>
           <svg aria-hidden="true" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="13" pathLength="30" strokeDasharray={remaining+' 30'}/></svg>
           <span aria-label={remaining+' 秒后更新'}>{remaining}s</span></div>}
         {copyButton('totp')}

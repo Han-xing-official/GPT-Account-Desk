@@ -49,7 +49,7 @@ main .table-scroller:not([data-cards=true]) tr[data-login-color]>td:last-child {
 @container identity (max-width:205px) {
   .table-id small.account-labels .login-chip {font-size:10px;padding-inline:3px;}
   .table-id .login-chip:before {display:none;}
-  .table-id small.account-labels:has(.login-chip) .account-number[title] {padding-inline:3px;font-size:10px;}
+  .table-id small.account-labels:has(.login-chip) .account-number[data-hint] {padding-inline:3px;font-size:10px;}
   .table-id small.account-labels:has(.login-chip) .label-more {padding-inline:1px;}
 }
 @container identity (max-width:166px) {
@@ -76,8 +76,7 @@ main .table-scroller:not([data-cards=true]) tr[data-login-color]>td:last-child {
 .quick-fp[data-holding] .quick-fp-fill .fingerprint-indicator {background:none;color:var(--paper);box-shadow:none;}
 @keyframes fp-fill {from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 .quick-fp-tip {
-  pointer-events:none;position:absolute;z-index:4;bottom:100%;right:0;padding:6px 9px;width:max-content;
-  font-size:11px;line-height:1.4;white-space:nowrap;border-radius:7px;color:var(--paper);background:var(--ink);
+  pointer-events:none;position:absolute;z-index:4;bottom:calc(100% + 8px);right:0;width:max-content;
 }
 .quick-preferences p,.account-prompt .modal-body p {font-size:13px;line-height:1.65;color:var(--muted);margin:0;}
 .quick-preferences>small {display:block;margin-top:12px;color:var(--muted);font-size:12px;}

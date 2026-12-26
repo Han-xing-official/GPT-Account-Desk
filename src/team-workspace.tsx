@@ -699,7 +699,7 @@ export function WorkspacePanel({
                   )}
                   <em className={`crew-status ${activeQuick.tone}`}>{activeQuick.label}</em>
                   {entry.tag && (
-                    <span className="crew-tag-pill" title="团队标记（云端同步给所有人）">
+                    <span className="crew-tag-pill" data-hint="团队标记（云端同步给所有人）">
                       <Tag size={10} /> {entry.tag}
                     </span>
                   )}

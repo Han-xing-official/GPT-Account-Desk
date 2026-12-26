@@ -108,11 +108,11 @@
   background:linear-gradient(110deg,#f6fcff 28%,#b8d8f4 64%,#eff6fa); background-clip:text; color:transparent;
 }
 .card-chip { display:flex; align-items:center; gap:1.7cqw; margin-top:3.8cqw; }
-.card-chip[title] { position:relative; }
-.card-chip[title]::before { content:""; position:absolute; inset:-1.5cqw; }
-.card-chip[title] svg { transition:filter .18s, color .18s; }
-.card-chip[title]:hover svg:first-child { filter:brightness(1.12) drop-shadow(0 0 1.4cqw #bceaff75); }
-.card-chip[title]:hover svg+svg { color:#fff; }
+.card-chip[data-hint] { position:relative; }
+.card-chip[data-hint]::before { content:""; position:absolute; inset:-1.5cqw; }
+.card-chip[data-hint] svg { transition:filter .18s, color .18s; }
+.card-chip[data-hint]:hover svg:first-child { filter:brightness(1.12) drop-shadow(0 0 1.4cqw #bceaff75); }
+.card-chip[data-hint]:hover svg+svg { color:#fff; }
 .card-chip svg:first-child {
   width:11cqw; border-radius:1.7cqw; color:#5b5a536e; border:1px solid #e5eaf4a8;
   background:linear-gradient(120deg,#97a7b7,#fdf2ce 42%,#c6d7e3 64%,#91a5bf);
@@ -130,9 +130,10 @@
 .card-back-id strong { font:600 5cqw/1.2 var(--mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .back-score { margin-left:auto; flex:none; font:600 4.3cqw/1 var(--display); color:#a8e7f9; }
 .card-reverse .quota-meter { margin:4cqw 0 0; width:100%; gap:2.3cqw; color:#d6e9ff; }
-.card-reverse .quota-line { grid-template-columns:10cqw minmax(0,1fr) 14cqw 14cqw; gap:1.5cqw; }
+.card-reverse .quota-line { grid-template-columns:15cqw minmax(0,1fr) 14cqw 16cqw; gap:1.5cqw; }
 .card-reverse .quota-line :is(.quota-duration,strong,.quota-reset),.card-reverse .quota-history { color:#dceaff; font-size:3.3cqw; width:auto; }
 .card-reverse .quota-line .quota-reset { justify-self:end; font-size:3cqw; }
+.card-reverse .quota-meter .quota-line[data-final] .quota-reset { color:#f4ce98; }
 .card-reverse .quota-line progress::-webkit-progress-bar { background:#ffffff30; }
 .card-reverse .quota-line progress:not(.quota-warm,.quota-low)::-webkit-progress-value { background:#87e1c8; }
 .card-reverse small,.card-reverse .quota-empty { margin-block:auto; font-size:3.8cqw; color:#c7d8ea; }

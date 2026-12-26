@@ -129,7 +129,16 @@ export function useLocalLogin(book: Unlocked | null, switching: boolean) {
   const title = issue ? issue.message : identity ? identity.email + (verified ? ' · 上次检查时额度可读' : ' · 授权未核验')
     + (account ? '' : ' · 未匹配台账账号') + (identity.teamError ? ' · 设备同步失败 ' + identity.teamError : identity.teamChecked ? ' · 已同步设备额度' : '') + (identity.quotaError ? ' · ' + identity.quotaError : '') : label;
   const status = book && (executable || monitoring) && <button type="button" className="local-login-status"
-    title={`本机 Codex · ${title}。${monitoring?'已开启每分钟只读监控。':''}${executable?'手动检测可能刷新授权。':'点击只读检测。'}${book.devices?.enabled?'核验成功后，团队账号的套餐、额度和状态会同步到已配对设备。':''}`} onClick={() => refresh.current()} disabled={switching || checking}>
+    aria-description={title} data-hint-heading="本机 Codex"
+    data-hint-rows={JSON.stringify([
+      [identity ? '登录账号' : '检测状态', identity?.email || (login === 'idle' && !switched && !checking && !switching ? '尚未检测' : label)],
+      ['账号档案',identity && (account?.number || '未匹配账号')],
+      ['授权状态',identity && (verified ? '上次检查时额度可读' : '尚未核验')],
+      ['后台监控',monitoring ? '每分钟只读检查' : null],
+      ['设备同步',identity?.teamError ? '同步失败' : identity?.teamChecked ? '已同步额度' : null],
+    ])} data-hint-note={[issue?.message,identity?.teamError,identity?.quotaError,
+      executable ? '手动检测可能刷新授权。' : '点击进行只读检测。',
+      book.devices?.enabled && '核验成功后，团队账号的套餐、额度和状态会同步到已配对设备。'].filter(Boolean).join('\n')} onClick={() => refresh.current()} disabled={switching || checking}>
     {checking ? <LoaderCircle className="spin" size={15}/> : issue || (identity && !verified)
       ? <CircleAlert size={15} aria-label={issue?.message ?? identity?.quotaError ?? '授权未核验'}/> : <Monitor size={15}/>}
     本机 Codex <span>{label}</span>

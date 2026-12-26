@@ -89,10 +89,20 @@ assert.equal(accountValue(row,now).usable,0);
   assert.equal(plan(saved).canPoll,false);
   assert.equal(plan(peer).canPoll,false);
   assert.equal(plan(owned).canPoll,true);
-  assert.match(plan(peer).hint,/工作电脑/);
+  assert.match(plan(peer).monitorStatus,/工作电脑/);
   assert.equal(plan(owned).due,now-100+900);
   assert.equal(plan({...owned,desktopCurrent:true}).due,now-100+60);
   assert.equal(plan({...owned,observed:{...observed,quota:quota(100)}}).due,now+3540);
+  const trial={kind:'separate',trial:true,willReset:true,windows:[{usedPercent:33,resetsAt:now+1600}]};
+  const withTrial={...owned,observed:{...observed,quota:{...quota(100),skydive:trial}}};
+  assert.equal(plan(withTrial).due,now-100+900);
+  assert.equal(domain.effectiveStatus(withTrial,now).kind,'limitReached');
+  trial.windows[0].usedPercent=100;
+  assert.equal(plan(withTrial).due,now+1540);
+  trial.windows[0].resetsAt=now;
+  assert(plan(withTrial).due<=now);
+  trial.willReset=false;
+  assert.equal(plan(withTrial).due,now+3540);
   assert.equal(plan({...owned,monitorPaused:true}).canPoll,false);
   assert.equal(plan({...owned,monitor:{...owned.monitor,until:now}}).canPoll,false);
   assert.equal(plan({...owned,availability:'frozen'}).canPoll,false);
@@ -114,11 +124,43 @@ assert.equal(domain.displayObservation({...row,observed:{...observed,state:'iden
 assert.equal(domain.planGroup(row),'plus');
 console.log('PASS: dashboard, ranking and list agree on remote readings without inventing a local login');
 
+{
+  const {renderToStaticMarkup}=await import('react-dom/server');
+  const reactDeps={react:await import('react'),'react/jsx-runtime':await import('react/jsx-runtime'),'react-dom':await import('react-dom')};
+  const {QuotaMeter}=load('quota-ui.tsx',{...deps,...reactDeps,'./hints':load('hints.tsx',reactDeps),'lucide-react':await import('lucide-react')});
+  const trial={kind:'separate',trial:true,willReset:false,windows:[{usedPercent:41.5,durationMinutes:10080,resetsAt:now+3600}]};
+  const remote={...received,deviceReading:{...received.deviceReading,quota:{...quota(10),skydive:trial}}};
+  const meter=(account,time=now)=>renderToStaticMarkup(QuotaMeter({account,now:time}));
+  assert.match(meter(remote),/Skydive 试用 · 每周剩余 58.5%/);
+  for(const options of [{},{compact:true},{compact:true,dashboard:true}]){
+    const bars=renderToStaticMarkup(QuotaMeter({account:remote,now,...options}));
+    assert.match(bars,/<progress/);
+    assert.doesNotMatch(bars,/class="quota-dial"/);
+  }
+  const cards=renderToStaticMarkup(QuotaMeter({account:remote,now,compact:true,dials:true}));
+  assert.equal((cards.match(/class="quota-arc"/g)||[]).length,3);
+  assert.match(cards,/<span class="dial-reset">1h<\/span>/);
+  const precise=renderToStaticMarkup(QuotaMeter({account:remote,now:now+61,compact:true}));
+  assert.match(precise,/59m 到期/);
+  const combinedTime=renderToStaticMarkup(QuotaMeter({account:remote,now:now-901,compact:true,dials:true}));
+  assert.match(combinedTime,/aria-label="到期".*1h 16m/);
+  assert.match(combinedTime,/aria-valuetext="58.5% · 1h 16m 到期"/);
+  assert.doesNotMatch(cards,/<progress|dial-caption/);
+  assert.match(meter(remote),/1 小时后到期/);
+  assert.match(meter(remote,now+3600),/已到期/);
+  assert.doesNotMatch(meter({...remote,availability:'frozen'}),/Skydive/);
+  assert.doesNotMatch(meter({...remote,observed:{...observed,state:'identityMismatch'}}),/Skydive/);
+  assert.deepEqual(accountPool([remote],now),accountPool([received],now));
+  assert.deepEqual(accountValue(remote,now),accountValue(received,now));
+  console.log('PASS: separate Skydive trial renders in details and respects identity, expiry and Codex totals');
+}
+
 const inventory = {...quota(10),resetCards:2,nextCardExpiry:now+3600,cardExpiries:[now+3600,now+7200]};
 const quotaOnly = {...quota(10),resetCards:null};
 const teamQuotaOnly = {...row,observed:{...observed,quota:inventory},deviceReading:{...row.deviceReading,quota:quotaOnly}};
 const combined = domain.displayObservation(teamQuotaOnly,now);
 assert.equal(combined.onlineVerifiedAt,now-1);
+assert.equal(combined.verifiedBy,teamQuotaOnly.deviceReading.name);
 assert.equal(combined.quota.cardsCheckedAt,now-100);
 assert.equal(combined.quota.resetCards,2);
 assert.equal(domain.positiveResetCards(teamQuotaOnly),true);

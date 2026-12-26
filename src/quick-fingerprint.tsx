@@ -1,6 +1,6 @@
 import { ChevronDown, Fingerprint, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { isManuallyUnavailable, type Account } from './domain';
+import { formatDate, isManuallyUnavailable, type Account } from './domain';
 
 export const fingerprintModels = [
   'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol',
@@ -100,9 +100,17 @@ export function QuickFingerprint({account,defaults,blocked,running,start,childre
       document.removeEventListener('visibilitychange',cancel);
     }};
   }
+  const result = account.fingerprint;
   const tip=running?'指纹测试中':blocked||('长按 1.4 秒测试 · '+defaults.model+' · '+defaults.effort+' · 会消耗额度');
   return <button type="button" className="quick-fp" aria-disabled={disabled} aria-busy={running}
-    title={tip} aria-label={'快捷指纹测试 '+account.number} aria-description={tip}
+    data-hint-heading="模型指纹" data-hint-rows={JSON.stringify([
+      ['上次结果',!result ? '尚未测试' : result.status==='ok' ? result.predictionName || result.prediction
+        : result.status==='overloaded' ? '疑似满载' : result.status==='timeout' ? '超时' : '测试失败'],
+      ['检测时间',result && formatDate(result.detectedAt,true)],
+      ['上次模型',result && result.model !== defaults.model ? result.model : null],
+      ['测试模型',defaults.model],['推理强度',effortNames[fingerprintEfforts.indexOf(defaults.effort)] || defaults.effort],
+    ])} data-hint-note={running ? '正在测试' : blocked || '长按 1.4 秒测试，提前松开可取消。\n测试会消耗额度。'}
+    aria-label={'快捷指纹测试 '+account.number} aria-description={tip}
     data-holding={pressing||undefined} style={{animationDuration:holdMs+'ms'}}
     onPointerDown={e=>{
       e.stopPropagation();

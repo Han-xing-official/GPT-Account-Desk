@@ -562,9 +562,18 @@ pub async fn local_session(
     }
 }
 
-pub async fn desktop_quota(mut server: Connection, expected: &Identity) -> RpcResult<Observation> {
+pub async fn desktop_quota(
+    mut server: Connection,
+    expected: &Identity,
+    proxy: ProxyMode,
+) -> RpcResult<Observation> {
     let mut observation = initial_observation(expected);
     refresh_quota(&mut server, &mut observation, expected.plan.clone()).await?;
+    if let Some(extra) = crate::desktop_monitor::cli_skydive(proxy, None, &observation).await {
+        if let Some(quota) = &mut observation.quota {
+            quota.skydive = Some(extra);
+        }
+    }
     confirm_identity(&mut server, expected).await?;
     observation.checked_at = observation.online_verified_at.unwrap_or_else(now);
     Ok(observation)
@@ -753,7 +762,14 @@ async fn refresh_quota(
     outcome.last_success_at = Some(verified);
     outcome.online_verified_at = Some(verified);
     outcome.plan = report.plan.or(plan);
-    outcome.quota = Some(report.quota);
+    let mut quota = report.quota;
+    if quota.skydive.is_none()
+        && !quota.windows.is_empty()
+        && quota::shared_skydive(outcome.plan.as_deref())
+    {
+        quota.skydive = Some(quota::SkydiveQuota::Shared);
+    }
+    outcome.quota = Some(quota);
     Ok(())
 }
 
@@ -1289,6 +1305,7 @@ mod tests {
             detail: None,
             quota: Some(quota::Quota {
                 windows: vec![],
+                skydive: None,
                 reset_cards: Some(7),
                 cards_checked_at: None,
                 next_card_expiry: None,

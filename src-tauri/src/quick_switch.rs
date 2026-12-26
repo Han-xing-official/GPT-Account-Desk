@@ -1506,6 +1506,47 @@ fn desktop_snapshot(state: &AppState, id: Uuid, generation: u64) -> Result<Bytes
     file_store(&instance.home)?;
     optional_read(&instance.auth())?.ok_or_else(|| "请先授权 Codex，或核验本机当前登录。".into())
 }
+pub(crate) async fn supplement_skydive(
+    state: &AppState,
+    id: Uuid,
+    generation: u64,
+    proxy: Mode,
+    obs: &crate::model::Observation,
+) -> Option<crate::quota::SkydiveQuota> {
+    if obs.quota.as_ref()?.skydive.is_some()
+        || obs.identity_unverified
+        || obs.workspace_id.is_none()
+        || !matches!(obs.state, crate::model::ConnectionState::Connected)
+    {
+        return None;
+    }
+    let req = {
+        let mut inner = state.guard().ok()?;
+        if inner.generation != generation {
+            return None;
+        }
+        let active = inner
+            .verified_desktop
+            .as_ref()
+            .and_then(|v| v.account(generation));
+        if active != Some(id) && !has_saved(state, id) && !has_instance(state, id) {
+            return None;
+        }
+        let vault = inner.vault().ok()?;
+        let row = get_account(&vault.book.accounts, id).ok()?;
+        desktop_request(id, generation, vault.edit_version(row).ok()?)
+    };
+    req.check(state, None).ok()?;
+    let raw = desktop_snapshot(state, id, generation).ok()?;
+    let expected = identify(&raw).ok()?;
+    if req.check(state, Some(&expected)).ok()?.proxy != proxy {
+        return None;
+    }
+    let extra = crate::desktop_monitor::cli_skydive(proxy, Some(&raw), obs).await?;
+    req.check(state, Some(&expected)).ok()?;
+    (desktop_snapshot(state, id, generation).ok()? == raw).then_some(extra)
+}
+
 fn desktop_request(id: Uuid, vault_generation: u64, edit_version: String) -> Request {
     Request {
         id,
@@ -1687,7 +1728,7 @@ pub async fn refresh_saved_desktop(
     req.check(&state, None)?;
     let data = desktop_snapshot(&state, id, vault_generation)?;
     let target = req.check(&state, Some(&identify(&data)?))?;
-    let result = preflight(target.proxy, &data).await;
+    let result = crate::desktop_monitor::sample_saved(target.proxy, &data).await;
     finish_saved_sample(&state, &req, &data, result)
 }
 

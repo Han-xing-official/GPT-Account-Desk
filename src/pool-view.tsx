@@ -23,7 +23,7 @@ function healthTone(score: number | null) {
 
 function HealthNumber({score}: {score: number | null}) {
   const tone = healthTone(score);
-  return <strong className="pool-health-score" data-tone={tone} title={tone === 'good' ? '健康' : tone === 'warm' ? '需要关注' : tone === 'bad' ? '供给紧张' : '待评估'}>{score ?? '—'}</strong>;
+  return <strong className="pool-health-score" data-tone={tone} data-hint={tone === 'good' ? '健康' : tone === 'warm' ? '需要关注' : tone === 'bad' ? '供给紧张' : '待评估'}>{score ?? '—'}</strong>;
 }
 
 function QuotaCard({title, window, usable, count, preview, weekly = false}: {
@@ -209,7 +209,7 @@ export function PoolView({accounts, now, refreshing, refreshDisabled, onRefresh,
           <dl className="pool-market-metrics">
             <div><dt>Plus / Team 健康度</dt><dd><HealthNumber score={health}/></dd></div>
             <div><dt>实时额度覆盖</dt><dd>{plus?.live.length ?? 0} / {plus?.activeCount ?? 0} 个账号</dd></div>
-            <div><dt>非自建卡网最低有货价</dt><dd title={quote?.source.name}>{quote ? money.format(quote.price) : '—'}</dd></div>
+            <div><dt>非自建卡网最低有货价</dt><dd data-hint={quote?.source.name}>{quote ? money.format(quote.price) : '—'}</dd></div>
           </dl>
           <Button kind="ghost" onClick={openPrices}>查看价格监控 <ArrowUpRight size={14}/></Button>
           {feed.error && !quote && <p className="pool-footnote">报价同步失败，等待下次刷新。</p>}

@@ -34,6 +34,7 @@ type Props = {
   previous?: string;
   next?: string;
   review: boolean;
+  cardView: boolean;
   busy: boolean;
   selected: boolean;
   dragClass: string;
@@ -58,7 +59,7 @@ const RowIdentity = memo(function RowIdentity({
   return <div className="identity-button" onClick={() => actions.current.receipt(row.id)}>
     <AccountAvatar account={row}/>
     <div className="table-id">
-      <button type="button" className="receipt-open" title={'查看 ' + row.email + ' 的用量收据'} aria-haspopup="dialog">
+      <button type="button" className="receipt-open" data-hint={'查看 ' + row.email + ' 的用量收据'} aria-haspopup="dialog">
         <strong>{row.email}</strong>
       </button>
       <AccountLabels login={login} account={row} owner={owner} color={color}/>
@@ -73,7 +74,7 @@ const IdentityCells = memo(function IdentityCells({
   return <>
     <td className="identity-col"><div className="identity-actions">
       {!review && <button type="button" className="drag-grip" aria-disabled={busy || alone}
-        title={alone ? '当前分组只显示一个账号，暂无可交换的位置' : '拖动可在当前分组内排序，也可使用上下方向键'}
+        data-hint={alone ? '当前分组只显示一个账号，暂无可交换的位置' : '拖动可在当前分组内排序，也可使用上下方向键'}
         aria-label={'移动 ' + row.number} onKeyDown={event => {
           const id = event.key === 'ArrowUp' ? previous : event.key === 'ArrowDown' ? next : undefined;
           if (id) {
@@ -103,7 +104,7 @@ const ConnectionCells = memo(function ConnectionCells({
 });
 
 export const AccountRow = memo(function AccountRow({
-  row, actions, previous, next, review, busy, selected, dragClass,
+  row, actions, previous, next, review, cardView, busy, selected, dragClass,
   local, login, owner, color, now, defaults, blocked, running, queryingId,
 }: Props) {
   return <tr data-login-color={login?.color} style={teamNumberStyle(login?.color)} data-row={row.id}
@@ -124,8 +125,8 @@ export const AccountRow = memo(function AccountRow({
       <Button disabled={busy} onClick={() => actions.current.mark([row.id], 'available')}><Check size={14}/> 确认可用</Button>
       <Button disabled={busy} onClick={() => actions.current.mark([row.id], 'frozen')}>冻结账号</Button>
       <Button disabled={busy} onClick={() => actions.current.mark([row.id], 'unavailable')}>标记不可用</Button>
-    </div></td> : <td className="quota-column"><RowQuota account={row} now={now} compact/></td>}
-    <td className="detail-col"><button type="button" aria-label={'查看 ' + row.number + ' 详情'}
+    </div></td> : <td className="quota-column"><RowQuota account={row} now={now} compact dials={cardView}/></td>}
+    <td className="detail-col"><button type="button" data-hint="查看账号详情" aria-label={'查看 ' + row.number + ' 详情'}
       onClick={() => actions.current.open(row.id)}><ChevronRight size={17}/></button></td>
   </tr>;
 });

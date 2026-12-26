@@ -9,6 +9,8 @@ import {
   matches,
   filterRow,
   summary,
+  quotaText,
+  timeText,
   spent,
 } from './rules';
 import { outline } from './outline';
@@ -16,11 +18,12 @@ import { clamp, PI, tone, tintOf, remaining, sizeOf, marble, prepareTextures, ri
 import shell from './shell.html?raw';
 import styles from './canvas.css?inline';
 import interactions from './interactions.css?inline';
+import hints from '../hints.css?inline';
 
 // One scene per unlocked vault. The only bridge back to the app is the typed action object.
 export function mountScene(root, initial, saved, actions) {
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(styles + '\n' + interactions);
+  sheet.replaceSync(styles + '\n' + interactions + '\n' + hints);
   root.adoptedStyleSheets = [sheet];
   root.innerHTML = shell;
   const $ = (id) => root.getElementById(id),
@@ -410,7 +413,7 @@ export function mountScene(root, initial, saved, actions) {
     ]) {
       const btn = root.querySelector('[data-do=' + key + ']');
       btn.disabled = !stack.length || accounts.some(isRunning);
-      btn.title = label + (stack.at(-1)?.label || '') + (key === 'undo' ? ' (Ctrl Z)' : ' (Ctrl Y)');
+      btn.ariaLabel = btn.dataset.hint = label + (stack.at(-1)?.label || '') + (key === 'undo' ? ' (Ctrl Z)' : ' (Ctrl Y)');
     }
   }
 
@@ -421,12 +424,11 @@ export function mountScene(root, initial, saved, actions) {
     $('toast').className = 'on';
     notices = setTimeout(() => ($('toast').className = ''), d);
   }
-  function hint(t, x, y, c = '') {
+  // Drag feedback follows the pointer immediately. Passive hover uses the app hint layer.
+  function dragHint(t, x, y, c) {
     bubble.textContent = t;
     bubble.className = 'on ' + c;
-    const w = bubble.offsetWidth;
-    bubble.style.left =
-      (c ? clamp(x + 17, 8, innerWidth - w - 8) : clamp(x, w / 2 + 6, innerWidth - w / 2 - 6)) + 'px';
+    bubble.style.left = clamp(x + 17, 8, innerWidth - bubble.offsetWidth - 8) + 'px';
     bubble.style.top = clamp(y, 10, innerHeight - 51) + 'px';
   }
   const hide = () => (bubble.className = '');
@@ -680,7 +682,7 @@ export function mountScene(root, initial, saved, actions) {
     const g = group(id);
     if (!g || !allowed(g) || !inView(g)) return '';
     return (
-      '<button class="ico" title="配置集群" data-do="cfg" data-id="' + id + '">' + I('Ellipsis') + '</button>'
+      '<button class="ico" aria-label="配置集群" data-hint="配置集群" data-do="cfg" data-id="' + id + '">' + I('Ellipsis') + '</button>'
     );
   }
   function pinButton(z) {
@@ -689,7 +691,7 @@ export function mountScene(root, initial, saved, actions) {
     return (
       '<button class="ico pin" data-do="pin" data-id="' +
       z.key +
-      '" title="' +
+      '" data-hint="' +
       label +
       '" aria-label="' +
       label +
@@ -715,7 +717,7 @@ export function mountScene(root, initial, saved, actions) {
           ? !normal() && lens !== 'purpose'
             ? ''
             : allowed(z)
-              ? '<button class="ico" title="在此设备新建集群" data-do="new" data-id="' +
+              ? '<button class="ico" aria-label="在此设备新建集群" data-hint="在此设备新建集群" data-do="new" data-id="' +
                 z.owner +
                 '">' +
                 I('Plus') +
@@ -751,7 +753,7 @@ export function mountScene(root, initial, saved, actions) {
           z.key +
           '">' +
           (allowed(z)
-            ? '<span class="grip" title="拖动手柄只调整标题">' + I('GripVertical') + '</span>'
+            ? '<span class="grip" aria-label="拖动手柄只调整标题" data-hint="拖动手柄只调整标题">' + I('GripVertical') + '</span>'
             : '') +
           '<span class="icon">' +
           I(z.icon) +
@@ -799,7 +801,7 @@ export function mountScene(root, initial, saved, actions) {
       label +
       '<button class="ico" data-do="new" data-id="' +
       t +
-      '" title="新建集群">' +
+      '" aria-label="新建集群" data-hint="新建集群">' +
       I('Plus') +
       '</button></div>';
     const depth = (z) => (z.parent ? 1 + depth(z.parent) : 0);
@@ -877,10 +879,23 @@ export function mountScene(root, initial, saved, actions) {
         ? '<b class="unknown">—</b>'
         : '<b class="' + (v === 0 ? 'zero' : c) + '">' + v + '<small>%</small></b>';
     el.querySelector('.values').innerHTML = (a.h === null ? '' : val(a.h, 'h') + '<i></i>') + val(a.w, 'w');
+    accountHint(el, a);
     el.querySelector('.pull').setAttribute('aria-label', '拖动 ' + a.id);
     el.querySelector('.orb-core').setAttribute('aria-label', summary(a, devices[a.owner]));
-    el.querySelector('.flag').title = a.current ? '当前账号' : '';
+    el.querySelector('.flag').dataset.hint = a.current ? '当前账号' : '';
     el.querySelector('.flag').innerHTML = a.job ? I('LoaderCircle') : a.current ? I('Check') : '';
+  }
+  function accountHint(node, a) {
+    const balance = (value, reset) => quotaText(value) + (reset ? ' · ' + timeText(reset) + ' 重置' : '');
+    node.dataset.hintHeading = a.id + ' · ' + a.planLabel + (a.current ? ' · 当前账号' : '');
+    node.dataset.hintRows = JSON.stringify([
+      ['归属', devices[a.owner]], ['状态', a.status + ' · ' + (a.auth ? '本机已授权' : '未授权')],
+      ['模型指纹', a.fpName], ['订阅', a.expiry],
+      ['5 小时剩余', a.h === null ? null : balance(a.h, a.resetH)],
+      ['每周剩余', balance(a.w, a.resetW)], ['最近核验', timeText(a.verifiedAt)],
+    ]);
+    node.dataset.hintNote = !a.manage ? '仅可查看' :
+      deep && chosen === a ? taskBlock(a, 'scan') || '长按 1.2 秒进行测试，测试会消耗额度。' : '';
   }
   function make(a) {
     const el = (a.el = document.createElement('div'));
@@ -888,7 +903,7 @@ export function mountScene(root, initial, saved, actions) {
     el.innerHTML =
       '<svg class="rings" viewBox="0 0 140 140"></svg><button class="orb-core"><canvas></canvas><span class="face front"><b></b><small></small></span><span class="face back">' +
       I('Fingerprint') +
-      '<small></small></span></button><button class="pull" aria-label="拖动 ' +
+      '<small></small></span></button><button class="pull" data-hint="拖动拉环移动账号" aria-label="拖动 ' +
       a.n +
       '"><span></span></button><div class="values"></div><span class="flag"></span><span class="badge-task"></span><span class="state-icon"></span>';
     return el;
@@ -1377,7 +1392,7 @@ export function mountScene(root, initial, saved, actions) {
       );
     };
     $('tray').innerHTML =
-      '<div class="trayin glass"><button data-do="detail" class="orbdata" title="查看账号详情"><canvas></canvas><div><strong>' +
+      '<div class="trayin glass"><button data-do="detail" class="orbdata" aria-label="查看账号详情" data-hint="查看账号详情"><canvas></canvas><div><strong>' +
       esc(a.id) +
       '<small>' +
       esc(a.plan) +
@@ -1407,7 +1422,7 @@ export function mountScene(root, initial, saved, actions) {
       (!allowed(a) || isRunning(a) ? 'disabled' : '') +
       '>' +
       I('Pencil') +
-      '编辑</button><button class="ico" title="更多账号操作" data-do="more" data-id="' +
+      '编辑</button><button class="ico" aria-label="更多账号操作" data-hint="更多账号操作" data-do="more" data-id="' +
       a.n +
       '">' +
       I('Ellipsis') +
@@ -1416,12 +1431,12 @@ export function mountScene(root, initial, saved, actions) {
       '>' +
       I('ArrowLeftRight') +
       (a.current ? '当前账号' : a.auth ? '一键切换' : '授权登录') +
-      '</button><button class="ico" data-do="close" title="收起">' +
+      '</button><button class="ico" data-do="close" aria-label="收起" data-hint="收起">' +
       I('X') +
       '</button></div></div>';
     marble($('tray').querySelector('canvas'), a, 0, 0, 0, 96);
     body.style.setProperty('--traySpace', $('tray').offsetHeight + 30 + 'px');
-    $('tray').querySelector('.fp-result').title = summary(a, devices[a.owner]);
+    accountHint($('tray').querySelector('.fp-result'), a);
   }
   // A freshly deserialized snapshot has new tag arrays even when no label
   // changed. Compare their contents before touching SVG and layout.
@@ -1624,7 +1639,7 @@ export function mountScene(root, initial, saved, actions) {
     '" data-id="' +
     esc(id) +
     '" ' +
-    (disabled ? 'disabled title="' + esc(disabled) + '"' : '') +
+    (disabled ? 'disabled data-hint="' + esc(disabled) + '"' : '') +
     '>' +
     esc(title) +
     '</button>';
@@ -1650,7 +1665,7 @@ export function mountScene(root, initial, saved, actions) {
           : last?.state === 'success' && Date.now() - last.at < 4000
             ? '✓'
             : '';
-    badge.title = a.transferring
+    badge.dataset.hint = a.transferring
       ? '正在移交'
       : type
         ? types[type][0] + ' · ' + (a.job ? '执行中' : '排队中')
@@ -1701,7 +1716,7 @@ export function mountScene(root, initial, saved, actions) {
                 : reason ||
                   devices[a.owner] + (a.plan === 'free' ? ' · Free' : remaining(a) < 0 ? ' · 额度未知' : '');
             return (
-              '<div class="task-row" title="' +
+              '<div class="task-row" data-hint="' +
               esc(a.id + ' · ' + line) +
               '"><button class="queued" data-do="result" data-id="' +
               a.n +
@@ -1752,7 +1767,7 @@ export function mountScene(root, initial, saved, actions) {
       if (z.dev) {
         const count = z.list.filter((a) => a.queue).length;
         const badge = z.el.querySelector('.glabel .counter');
-        badge.title = '管理 ' + z.list.length + ' 个 · 排队 ' + count + ' 个';
+        badge.dataset.hint = '管理 ' + z.list.length + ' 个 · 排队 ' + count + ' 个';
         badge.dataset.waiting = count ? ' · 排队 ' + count : '';
       }
     queues.forEach((q, i) => (q.el = $('queues').children[i]));
@@ -1768,17 +1783,6 @@ export function mountScene(root, initial, saved, actions) {
       : '';
     for (const a of accounts) if (a.el) paintTask(a);
   }
-  listen(root, 'focusin', (e) => {
-    const el = e.target.closest('.orb');
-    if (!el || !e.target.matches(':focus-visible')) return;
-    const a = accounts[+el.dataset.n - 1];
-    hint(summary(a, devices[a.owner]), tx + a.x * k, board.offsetTop + ty + a.y * k + 36);
-    bubble.style.top =
-      Math.max(6, Math.min(parseFloat(bubble.style.top), innerHeight - bubble.offsetHeight - 8)) + 'px';
-  });
-  listen(root, 'focusout', () => {
-    if (!gesture) hide();
-  });
   function historyPanel() {
     const records = timeline.filter((t) => lookup(t.uid));
     const failed = records.filter(
@@ -2352,7 +2356,7 @@ export function mountScene(root, initial, saved, actions) {
       g.target = result.error || z?.op ? null : z;
       z?.el.classList.add(result.error ? 'bad' : 'good');
       g.tip = { text: result.error || result.text, cls: 'drag ' + (result.error ? 'error' : 'good') };
-      hint(g.tip.text, g.mx, g.my + 16, g.tip.cls);
+      dragHint(g.tip.text, g.mx, g.my + 16, g.tip.cls);
       g.tip.w = bubble.offsetWidth;
     } else {
       bubble.style.left = clamp(g.mx + 16, 8, innerWidth - 8 - g.tip.w) + 'px';
@@ -2552,7 +2556,6 @@ export function mountScene(root, initial, saved, actions) {
       ? zones.find((v) => v.key === label.dataset.z)
       : accounts[Number(e.target.closest('.orb')?.dataset.n) - 1]?.z || at(point.x, point.y);
     if (!z) return;
-    clearTimeout(hover);
     hide();
     // The title is occupied. Use the usual space below the parent when
     // opened from its title, and honor explicit positions on the canvas.
@@ -2600,7 +2603,6 @@ export function mountScene(root, initial, saved, actions) {
     flushDetail();
     wake();
     bounds = body.getBoundingClientRect();
-    clearTimeout(hover);
     $('toast').className = '';
     hide();
     view = null;
@@ -2824,29 +2826,6 @@ export function mountScene(root, initial, saved, actions) {
     release(null, true);
   });
 
-  let hover;
-  board.onpointerover = (e) => {
-    if (gesture) return;
-    const el = e.target.closest('.orb');
-    if (!el) return;
-    const a = accounts[el.dataset.n - 1],
-      loop = e.target.closest('.pull');
-    clearTimeout(hover);
-    hover = setTimeout(() => {
-      if (gesture || modal.open || !el.matches(':hover')) return;
-      const t = loop
-        ? '拖动拉环移动账号'
-        : summary(a, devices[a.owner]) +
-          (deep && chosen === a ? '\n' + (taskBlock(a, 'scan') || '长按 1.2 秒测试 · 消耗额度') : '');
-      hint(t, tx + a.x * k, board.offsetTop + ty + (a.y + 107 * a.s) * k);
-      bubble.style.top =
-        Math.max(6, Math.min(parseFloat(bubble.style.top), innerHeight - bubble.offsetHeight - 8)) + 'px';
-    }, 250);
-  };
-  board.onpointerout = () => {
-    clearTimeout(hover);
-    if (!gesture) hide();
-  };
   let last = 0,
     lastMap = 0;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -3029,13 +3008,12 @@ export function mountScene(root, initial, saved, actions) {
 
   function popup(title, icon, content, submit, action = '保存', extra = '') {
     hide();
-    clearTimeout(hover);
     modal.innerHTML =
       '<div class="modalhead"><span>' +
       I(icon) +
       '</span><h2>' +
       esc(title) +
-      '</h2><button class="ico" data-do="dismiss" title="关闭">' +
+      '</h2><button class="ico" data-do="dismiss" aria-label="关闭" data-hint="关闭">' +
       I('X') +
       '</button></div>' +
       (submit
@@ -3357,7 +3335,7 @@ export function mountScene(root, initial, saved, actions) {
           rowButton('preset', i, '☆ ' + f.name, '', 'saved-filter') +
           '<button class="ico" data-do="removePreset" data-id="' +
           i +
-          '" title="删除常用筛选">×</button></div>',
+          '" aria-label="删除常用筛选" data-hint="删除常用筛选">×</button></div>',
       )
       .join('');
     renderSummaries();
@@ -4099,7 +4077,6 @@ export function mountScene(root, initial, saved, actions) {
       resize.disconnect();
       for (const a of accounts) clearTimeout(a.badgeTimer);
       clearTimeout(gesture?.timer);
-      clearTimeout(hover);
       clearTimeout(notices);
       clearTimeout(waveTimer);
       clearTimeout(detailTimer);

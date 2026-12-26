@@ -45,12 +45,12 @@ export function WindowFrame({unlocked, children, action, leading}: {unlocked: bo
         {action}
         {children}
         {unlocked && <span className="window-divider" aria-hidden="true"/>}
-        <button type="button" aria-label="最小化窗口" title="最小化" onClick={() => control('minimize')}><Minus size={16}/></button>
-        <button type="button" aria-label={maximized ? '还原窗口' : '最大化窗口'} title={maximized ? '还原' : '最大化'}
+        <button type="button" aria-label="最小化窗口" data-hint="最小化" onClick={() => control('minimize')}><Minus size={16}/></button>
+        <button type="button" aria-label={maximized ? '还原窗口' : '最大化窗口'} data-hint={maximized ? '还原' : '最大化'}
           onClick={() => control('toggleMaximize')}>{maximized ? <Copy size={14}/> : <Square size={14}/>}</button>
-        <button type="button" className="window-close" aria-label="关闭账号簿" title="关闭" onClick={() => control('close')}><X size={16}/></button>
+        <button type="button" className="window-close" aria-label="关闭账号簿" data-hint="关闭" onClick={() => control('close')}><X size={16}/></button>
       </div>
     </header>
-    {error && <p className="toast toast-error" role="alert" onClick={() => setError('')} title="点击关闭">{error}</p>}
+    {error && <p className="toast toast-error" role="alert" onClick={() => setError('')} data-hint="点击关闭">{error}</p>}
   </>;
 }

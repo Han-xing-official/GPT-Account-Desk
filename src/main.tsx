@@ -48,6 +48,8 @@ import {
 } from './owner-colors';
 import { Brand, Button, Detail, Editor, FINGERPRINT_TOAST_MS, FingerprintToastStack, FreezeDialog, Gate, Modal, NoticeContext, SettingsView, type FingerprintToastItem } from './ui';
 import './style.css';
+import { HintLayer } from './hints';
+import './hints.css';
 import './fluent.css';
 import './workspace.css';
 import './inner-pages.css';
@@ -561,10 +563,10 @@ function App() {
   const hintedRows = useMemo(() => new WeakMap<Account, Account>(), [current?.vaultGeneration]);
   const allAccounts = useMemo(() => current?.accounts.map(row => {
     const desktopIssue = desktopIssues[row.id];
-    const monitorHint = monitorPlan(row, current, quotaNow, row.id === localLogin.accountId).hint;
+    const {monitorStatus, nextCheck} = monitorPlan(row, current, quotaNow, row.id === localLogin.accountId);
     const cached = hintedRows.get(row);
-    if (cached && cached.desktopIssue === desktopIssue && cached.monitorHint === monitorHint) return cached;
-    const account = {...row, desktopIssue, monitorHint};
+    if (cached && cached.desktopIssue === desktopIssue && cached.monitorStatus === monitorStatus && cached.nextCheck === nextCheck) return cached;
+    const account = {...row, desktopIssue, monitorStatus, nextCheck};
     hintedRows.set(row, account);
     return account;
   }) ?? [], [current, desktopIssues, quotaNow, localLogin.accountId, hintedRows]);
@@ -1527,7 +1529,7 @@ function App() {
       {dueFreezes.length>0 && <div role="status" className="freeze-alert">
         <button type="button" onClick={()=>setShowReminders(true)}><Hourglass size={15}/>冻结到期 · {dueFreezes.length}</button>
       </div>}
-      <button className="vault-latch" type="button" onClick={() => void lock()} aria-label="锁定账号库" title="锁定本地加密库">
+      <button className="vault-latch" type="button" onClick={() => void lock()} aria-label="锁定账号库" data-hint="锁定本地加密库">
         <LockKeyhole size={15}/><span>锁定账号库</span>
       </button>
     </header>
@@ -1602,8 +1604,9 @@ function App() {
           })}
           restore={() => setConfirmation('restore')}/> : (() => {
           const headingCount = displayRows.length;
+          const showCards = page === 'accounts' && cardView;
           const renderAccountRow = (row: Account, siblings: Account[], index: number) =>
-            <AccountRow key={row.id} row={row} actions={rowActions} review={page === 'review'}
+            <AccountRow key={row.id} row={row} actions={rowActions} cardView={showCards} review={page === 'review'}
               previous={siblings[index - 1]?.id} next={siblings[index + 1]?.id}
               selected={selected.has(row.id)} busy={!!busy} now={quotaNow}
               dragClass={drag?.from === row.id ? 'dragging-row' : drag?.target?.id === row.id
@@ -1619,8 +1622,8 @@ function App() {
               {manualRefreshing ? '检查中…' : '刷新 Codex'}</Button></header>
           <div className="toolbar account-toolbar">
             {page === 'accounts' && <div className="view-switch" role="group" aria-label="账号布局">
-              <button type="button" aria-label="卡片视图" title="卡片视图" aria-pressed={cardView} onClick={() => setCardView(true)}><PanelsTopLeft size={16}/></button>
-              <button type="button" aria-label="表格视图" title="表格视图" aria-pressed={!cardView} onClick={() => setCardView(false)}><Table2 size={16}/></button>
+              <button type="button" aria-label="卡片视图" data-hint="卡片视图" aria-pressed={cardView} onClick={() => setCardView(true)}><PanelsTopLeft size={16}/></button>
+              <button type="button" aria-label="表格视图" data-hint="表格视图" aria-pressed={!cardView} onClick={() => setCardView(false)}><Table2 size={16}/></button>
             </div>}
             <div className="search-box"><Search size={17}/><input ref={search} aria-label="搜索账号" placeholder="搜索邮箱、编号或标签" value={query}
               onChange={event => updateQuickFilters({query: event.target.value})}/>{query ? <button type="button" aria-label="清空搜索" onClick={() => updateQuickFilters({query: ''})}><X size={15}/></button>
@@ -1661,7 +1664,7 @@ function App() {
             <Button disabled={!!busy} onClick={() => mark([...selected], 'unavailable')}>标记不可用</Button>
             <Button disabled={!!busy} onClick={() => mark([...selected], 'unchecked')}>标记待核验</Button>
             <Button kind="ghost" onClick={() => setSelected(new Set())}>取消选择</Button></div>}
-          <div className="table-scroller" data-cards={page === 'accounts' && cardView}><table>
+          <div className="table-scroller" data-cards={showCards}><table>
             <thead><tr><th className="check-col"><input ref={selectAll} type="checkbox" aria-label="选择当前列表所有账号" checked={allChecked} disabled={!visibleRows.length} onChange={toggleAll}/></th>
               <th><button type="button" className="sort-button" aria-label="按账号编号排序" onClick={() => current.manualOrder ? setOrder(false) : setDescending(!descending)}>账号 {!current.manualOrder && (descending ? <ArrowDown size={13}/> : <ArrowUp size={13}/>)}</button></th>
               <th>套餐</th><th>状态</th><th>邮箱改绑</th><th>Codex 连接</th><th className="fingerprint-column">模型指纹</th><th className="subscription-column">订阅</th>
@@ -1687,7 +1690,7 @@ function App() {
                   <th scope="rowgroup" colSpan={10}>
                     <div className="account-owner-bar">
                       <button type="button" className="owner-drag-grip"
-                        aria-label={`拖动调整 ${owner.label} 分组顺序`} title="拖动调整分组上下位置"
+                        aria-label={`拖动调整 ${owner.label} 分组顺序`} data-hint="拖动调整分组上下位置"
                         onPointerDown={event => holdOwner(event, owner.key)}>
                         <GripVertical size={15}/>
                       </button>
@@ -1898,4 +1901,7 @@ document.addEventListener('contextmenu', event => {
     event.preventDefault();
   }
 });
-createRoot(document.getElementById('root')!).render(credentialHash === '#pinned-credential' ? <CredentialsWindow/> : <App/>);
+createRoot(document.getElementById('root')!).render(<>
+  <HintLayer/>
+  {credentialHash === '#pinned-credential' ? <CredentialsWindow/> : <App/>}
+</>);
