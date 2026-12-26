@@ -2373,6 +2373,11 @@ pub fn change_archive(
     archived: bool,
     reason: Option<String>,
 ) -> Result<bool> {
+    // Restoring a pre-upgrade local archive must not race a real team archive
+    // with a new shared revision (or publish that the local archive existed).
+    if !archived && a.info.team_archive.is_none() {
+        return a.set_archived(false, None);
+    }
     // Historical local archives require an explicit, newly entered shared reason.
     let publish =
         book.is_some() && archived && a.archived_at.is_some() && a.info.team_archive.is_none();
@@ -6416,6 +6421,10 @@ pub(crate) mod tests {
         let legacy = s.portable(a, s.base.get(&id));
         assert!(!serde_json::to_string(&legacy).unwrap().contains("private"));
         assert!(legacy.materialize().archived_at.is_none());
+        let mut restored = a.clone();
+        assert!(change_archive(&mut restored, Some(s.book), false, None).unwrap());
+        assert!(restored.archived_at.is_none() && restored.archive_reason.is_none());
+        assert!(s.portable(&restored, None).info.team_archive.is_none());
         s.held.insert(id);
         assert!(archive_target(Some(&s), id, true).is_err());
         s.held.clear();

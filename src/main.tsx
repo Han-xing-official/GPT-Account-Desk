@@ -992,7 +992,7 @@ function App() {
       setConfirmation(null);
       setActiveId(null);
       setSelected(previous => new Set([...previous].filter(id => id !== account.id)));
-      setNotice({text: account.archiveScope
+      setNotice({text: account.archiveScope && (archived || account.teamArchived)
         ? (archived ? '已归档，将同步到团队。' : '已恢复，将同步到团队。')
         : archived ? '已移到归档账号。' : '已恢复到账号列表。'});
     });

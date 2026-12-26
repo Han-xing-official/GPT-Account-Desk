@@ -307,6 +307,7 @@ exercise: try{
     await setTeamArchive(true);
     const received = await snap(b);
     assert.equal(received.accounts.find(row=>row.id===peer.id).archiveReason,'模拟归档');
+    assert.equal(received.accounts.find(row=>row.id===peer.id).teamArchived,true);
     assert.equal(received.accounts.find(row=>row.id===local.id).archivedAt,null);
     await b.reload();
     await b.getByRole('heading',{name:'ChatGPT 账号簿'}).waitFor();
@@ -315,7 +316,7 @@ exercise: try{
     await b.locator('tr[data-row="'+local.id+'"] .detail-col button').click();
     const note = b.getByRole('dialog',{name:'账号详情'}).getByRole('note').filter({hasText:'旧版同步'});
     await note.waitFor();
-    assert.match(await note.innerText(), /GPT-011（已在本机归档）/);
+    assert.match(await note.innerText(), /GPT-011（团队已归档）/);
     const after = await snap(b);
     assert.deepEqual(after.accounts.map(row=>row.id).sort(),before.accounts.map(row=>row.id).sort());
     assert(!after.devices.accounts[local.id] && after.devices.accounts[peer.id]);

@@ -495,7 +495,7 @@ const additionalPlans: Record<string, {label: string; group: Plan}> = {
 
 // Older builds could materialize the losing edit as a personal record.
 // A tag can also be user-created, so this is a display hint only.
-export function legacyConflictPeer(row: Account, book: Unlocked): Pick<Account, 'number' | 'archivedAt'> | null {
+export function legacyConflictPeer(row: Account, book: Unlocked): Pick<Account, 'number' | 'archivedAt' | 'teamArchived'> | null {
   const space = book.devices;
   if (!space?.enabled || space.suspended || !space.accounts || space.accounts[row.id]
       || !row.tags.includes('同步冲突') || !row.email.trim()) return null;
@@ -504,8 +504,8 @@ export function legacyConflictPeer(row: Account, book: Unlocked): Pick<Account, 
   const peers = book.accounts.filter(other => other.id !== row.id && space.accounts[other.id]
     && other.email.trim().toLowerCase() === email);
   if (peers.length !== 1 || peers[0].pendingEmail) return null;
-  const {number, archivedAt} = peers[0];
-  return {number, archivedAt};
+  const {number, archivedAt, teamArchived} = peers[0];
+  return {number, archivedAt, teamArchived};
 }
 
 export function connectionState(account: Account): ConnectionState | undefined {
