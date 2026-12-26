@@ -161,6 +161,15 @@ impl Vault {
         Ok(data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes()))
     }
 
+    // A concurrent quota read may update the detected plan and its timestamp.
+    // Ignore only those fields for a probe. Normal edit confirmations stay strict.
+    pub fn probe_version(&self, account: &crate::model::Account) -> Result<String, String> {
+        let mut snapshot = account.clone();
+        snapshot.info.plan = crate::model::Plan::Unknown;
+        snapshot.info.updated_at = 0;
+        self.edit_version(&snapshot)
+    }
+
     pub fn check_edit_version(
         &self,
         account: &crate::model::Account,

@@ -5,12 +5,12 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Job {
+    Browser,
     Restore,
     Install,
-    RefreshBatch,
     Refresh(Uuid),
     Fingerprint(Uuid),
-    Connect(Uuid),
+    Subscription(Uuid),
     Disconnect(Uuid),
     Remove(Uuid),
     Desktop(Uuid),
@@ -23,13 +23,13 @@ impl Job {
         match self {
             Self::Refresh(id)
             | Self::Fingerprint(id)
-            | Self::Connect(id)
+            | Self::Subscription(id)
             | Self::Disconnect(id)
             | Self::Remove(id)
             | Self::Desktop(id)
             | Self::Cleanup(id)
             | Self::Outgoing(id) => Some(id),
-            Self::RefreshBatch | Self::Restore | Self::Install => None,
+            Self::Browser | Self::Restore | Self::Install => None,
         }
     }
 
@@ -40,17 +40,19 @@ impl Job {
             (Install, _) => Some("正在安装应用更新，请稍后再试。"),
             (_, Restore) => Some("仍有账号任务在运行，请在任务结束后恢复备份。"),
             (_, Install) => Some("仍有账号任务在运行，请在任务结束后安装更新。"),
-            (RefreshBatch, RefreshBatch) => Some("已有额度检查正在进行，请稍后再试。"),
-            (RefreshBatch, _) | (_, RefreshBatch) => None,
+            (Refresh(_), Fingerprint(_) | Subscription(_))
+            | (Fingerprint(_), Refresh(_) | Subscription(_))
+            | (Subscription(_), Refresh(_) | Fingerprint(_)) => None,
             // Interactive logins share browser automation. Local cleanup does not.
-            (Connect(_) | Desktop(_), Connect(_) | Desktop(_)) => {
+            (Browser | Desktop(_), Browser | Desktop(_)) => {
                 Some("已有登录或桌面授权操作正在进行，请稍后再试。")
             }
+            (Browser, _) | (_, Browser) => None,
             _ if self.account() != requested.account() => None,
             (Refresh(_), _) => Some("此账号正在检查额度，请在检查完成后重试。"),
             (Fingerprint(_), _) => Some("此账号正在运行指纹测试，请等待完成或先取消测试。"),
-            (Connect(_), _) => Some("此账号正在登录，请等待完成或先取消登录。"),
-            (Disconnect(_), _) => Some("此账号正在断开 CLI 连接，请稍后再试。"),
+            (Subscription(_), _) => Some("此账号正在查询订阅，请稍后再试。"),
+            (Disconnect(_), _) => Some("此账号正在清理旧关联，请稍后再试。"),
             (Remove(_), _) => Some("此账号正在删除，请稍后再试。"),
             (Desktop(_) | Cleanup(_) | Outgoing(_), _) => {
                 Some("此账号正在处理桌面授权或换号，请稍后再试。")
@@ -59,36 +61,101 @@ impl Job {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Jobs(Arc<Mutex<Vec<Job>>>);
+use tokio::sync::watch;
 
-// Owned so a spawned CLI check keeps its reservation even if its caller
-// drops the JoinSet. Cancellation and every error path release it via Drop.
+#[derive(Debug)]
+struct Active {
+    job: Job,
+    interrupt: Option<watch::Sender<bool>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Jobs(Arc<Mutex<Vec<Active>>>);
+
 #[derive(Debug)]
 #[must_use = "keep the reservation until the job finishes"]
 pub(crate) struct Reservation {
-    active: Arc<Mutex<Vec<Job>>>,
+    active: Arc<Mutex<Vec<Active>>>,
     job: Job,
+    interrupt: Option<watch::Receiver<bool>>,
 }
 
 impl Jobs {
     pub(crate) fn start(&self, job: Job) -> Result<Reservation, &'static str> {
-        let mut active = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(reason) = active.iter().find_map(|running| running.conflict(job)) {
-            return Err(reason);
+        self.reserve(job, false).map(|(reservation, _)| reservation)
+    }
+
+    // Reserve first so another tick cannot reclaim the account. Interrupt only
+    // read-only HTTP, then let any synchronous validation/commit finish before
+    // touching credentials. A real conflict must leave all readers untouched.
+    pub(crate) async fn foreground(&self, job: Job) -> Result<Reservation, &'static str> {
+        let (reservation, readers) = self.reserve(job, true)?;
+        for reader in &readers {
+            reader.send_replace(true);
         }
-        active.push(job);
-        Ok(Reservation {
-            active: self.0.clone(),
-            job,
-        })
+        for reader in readers {
+            reader.closed().await;
+        }
+        Ok(reservation)
+    }
+
+    fn reserve(
+        &self,
+        job: Job,
+        foreground: bool,
+    ) -> Result<(Reservation, Vec<watch::Sender<bool>>), &'static str> {
+        let mut active = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut readers = Vec::new();
+        for running in active.iter() {
+            if let Some(reason) = running.job.conflict(job) {
+                if foreground && matches!(job, Job::Desktop(_) | Job::Outgoing(_)) {
+                    if let Some(tx) = &running.interrupt {
+                        readers.push(tx.clone());
+                        continue;
+                    }
+                }
+                return Err(reason);
+            }
+        }
+        let (tx, rx) = if matches!(job, Job::Refresh(_) | Job::Subscription(_)) {
+            let (tx, rx) = watch::channel(false);
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        active.push(Active { job, interrupt: tx });
+        Ok((
+            Reservation {
+                active: self.0.clone(),
+                job,
+                interrupt: rx,
+            },
+            readers,
+        ))
+    }
+}
+
+impl Reservation {
+    pub(crate) async fn read<T>(
+        &mut self,
+        work: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        let signal = self
+            .interrupt
+            .as_mut()
+            .expect("only quota and subscription reads can yield");
+        tokio::select! {
+            biased;
+            _ = signal.wait_for(|flag| *flag) => None,
+            value = work => Some(value),
+        }
     }
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        active.retain(|job| *job != self.job);
+        active.retain(|entry| entry.job != self.job);
     }
 }
 

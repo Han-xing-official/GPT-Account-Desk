@@ -51,7 +51,7 @@ export function fingerprintBlock(account: Account) {
   if (isManuallyUnavailable(account)) return '账号已标记为不可用';
   if (account.pendingDisconnect) return '请先核对断开状态';
   if(account.archivedAt || account.pendingEmail)return '请先核对账号状态';
-  if (!account.linkProfile && !account.desktopSaved && !account.instanceReady && !account.desktopCurrent)
+  if (!account.desktopSaved && !account.instanceReady && !account.desktopCurrent)
     return '请先授权 Codex 或核验本机登录';
   return '';
 }
@@ -78,7 +78,7 @@ export function QuickFingerprint({account,defaults,blocked,running,start,childre
   useEffect(()=>()=>{
     cancel();
     window.clearTimeout(hintTimer.current);
-  },[account.id,account.linkProfile,account.editVersion,disabled,defaults.model,defaults.effort]);
+  },[account.id,account.editVersion,disabled,defaults.model,defaults.effort]);
   function begin(x=0,y=0,pointer?:number) {
     if (disabled || hold.current) return;
     triggered.current=false;

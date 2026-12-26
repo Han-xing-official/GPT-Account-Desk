@@ -8,13 +8,13 @@ import { LocalAccount } from './local-login';
 import { presentDossier } from './dossier-motion';
 import {
   Archive, ArchiveRestore, ArrowDownToLine, ArrowRight, CalendarDays, LoaderCircle, Check, ChevronDown, CircleAlert, Clipboard,
-  Code2, Eye, EyeOff, Fingerprint, KeyRound, Link2, LockKeyhole, Monitor, Pin, Plus, RefreshCw, ShieldCheck,
+  Code2, Eye, EyeOff, Fingerprint, KeyRound, LockKeyhole, Monitor, Pin, Plus, RefreshCw, ShieldCheck,
   Trash2, Unlink, X, MailCheck,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { createContext, FormEvent, ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Account, AccountInput, availabilityLabels, Code, connectionLabels, connectionState, detectedPlan, displayObservation, effectiveStatus, factorLabels, formatDate, FingerprintJob, FingerprintRecord, isManuallyUnavailable, LoginStage, localDateTime,
+  Account, AccountInput, availabilityLabels, Code, connectionState, detectedPlan, displayObservation, effectiveStatus, factorLabels, formatDate, FingerprintJob, FingerprintRecord, isManuallyUnavailable, localDateTime,
   desktopAccessBlock, manualStatusSummary, planGroup, planName, plans, rebindLabels, seconds, Settings, subscriptionExpiryDate, subscriptionLifetime, Unlocked,
 } from './domain';
 import { AccountAvatar } from './account-avatar';
@@ -72,28 +72,21 @@ export function RebindPill({account}: {account: Account}) {
 }
 
 export function ConnectionPill({account}: {account: Account}) {
-  const local = useContext(LocalAccount) === account.id;
+  const local = useContext(LocalAccount) === account.id || !!account.desktopCurrent;
   if (account.pendingEmail) return <Pill tone="warm" title="请在账号详情中核对换绑后的邮箱">换绑待核对</Pill>;
   if (account.pendingDisconnect) return <Pill tone="warm" title="请在账号详情中核对断开状态">断开待核对</Pill>;
   const status = connectionState(account);
-  if (account.cliNeedsLogin && account.desktopCurrent && status === 'connected')
-    return <span className="plain-indicator text-good" data-hint="本机桌面登录已核验，独立 CLI 需重新登录"><i/>本机登录中</span>;
   if (status === 'connected' && account.observed?.identityUnverified) return <Pill tone="warm" title="目前仅匹配邮箱，账号身份尚未核验">身份待核对</Pill>;
   if(!local && (account.desktopSaved || account.instanceReady) && !isManuallyUnavailable(account)){
     if(account.desktopIssue)return <span className="plain-indicator text-warm" data-hint={account.desktopIssue}><i/>额度待核验</span>;
     return <span className="plain-indicator text-good" data-hint-heading="Codex 连接"
       data-hint-rows={JSON.stringify([['授权状态','本机已保存授权'],['最近核验',account.observed?.onlineVerifiedAt ? formatDate(account.observed.onlineVerifiedAt,true) : '尚未核验']])}><i/>{account.observed?.onlineVerifiedAt?'已授权':'已保存'}</span>;
   }
-  if (!account.linkProfile) {
-    return <span className="plain-indicator" data-hint={local?'正在使用本机 Codex，未连接独立 CLI':status?'保留上次核验的历史额度，未连接独立 CLI':'尚未连接独立 CLI，可在账号详情中授权'}><i />{local?'本机登录中':'未连接'}</span>;
-  }
-  if (!status) return <span className="plain-indicator" data-hint="已关联独立 CLI，尚未取得核验结果"><i />未连接</span>;
-  const tone = status === 'connected' ? 'good' : status === 'unreachable' ? 'bad' : 'warm';
-  return <span className={`plain-indicator text-${tone}`} data-hint-heading="Codex 连接"
-    data-hint-rows={JSON.stringify([
-      ['状态',connectionLabels[status]],['连接方式',local ? '本机登录' : '独立 CLI'],
-      ['最近核验',account.observed?.onlineVerifiedAt ? formatDate(account.observed.onlineVerifiedAt,true) : '尚未核验'],
-    ])} data-hint-note={status !== 'connected' ? account.observed?.detail : undefined}><i />{connectionLabels[status]}</span>;
+  const label=local?'本机登录中':'未授权';
+  return <span className="plain-indicator" data-hint-heading="账号授权"
+    data-hint-rows={JSON.stringify([['状态',label],
+      ['最近核验',account.observed?.onlineVerifiedAt ? formatDate(account.observed.onlineVerifiedAt,true) : '尚未核验']])}
+    data-hint-note={local?undefined:'授权后可刷新额度和测试指纹。'}><i />{label}</span>;
 }
 
 // Keep an integer generation attached to the family (Luna 4), while
@@ -305,7 +298,7 @@ export function FreezeDialog({targets,close,confirm,busy}:{
         <strong>{targets.length===1?targets[0].number+' · '+targets[0].email:'已选择 '+targets.length+' 个账号'}</strong>
         <FreezeTime value={value} onChange={next=>{change(next);setError('')}}/>
         {expiredPrior && <small>原冻结提醒时间已过，已默认顺延 24 小时。</small>}
-        <p>冻结将暂停额度检查和自动换号，断开独立 CLI，并解除本机桌面授权。请先保存任务，确认后将尝试退出所选账号的默认窗口和独立实例。解冻后需重新授权。</p>
+        <p>冻结将暂停额度检查和自动换号，并解除本机桌面授权。请先保存任务，确认后将尝试退出所选账号的默认窗口和独立实例。解冻后需重新授权。</p>
         {error&&<p role="alert">{error}</p>}
       </div>
       <div className="modal-footer"><Button onClick={close}>取消</Button>
@@ -488,7 +481,7 @@ export function Editor({account, book, sync, onTeamUpdate, suggested, onSave, on
           <SelectField label="套餐" value={plan} options={plans} onChange={setPlan}/>
           <SelectField label="手动状态" value={availability} options={availabilityLabels} onChange={setAvailability}/>
           {availability==='frozen'&&<><FreezeTime value={freeze} onChange={setFreeze}/>
-            <small>冻结会断开独立 CLI 并解除本机桌面授权。仍在运行的窗口需先退出。</small></>}
+            <small>冻结会解除本机桌面授权。仍在运行的窗口需先退出。</small></>}
         </div></div>
         <div className="form-section"><h3>订阅与改绑</h3><div className="field-grid">
           <SelectField label="邮箱改绑" value={rebind} options={rebindLabels} onChange={setRebind}/>
@@ -554,12 +547,11 @@ function fingerprintRecordSummary(record: FingerprintRecord) {
   return `${label}${record.reason ? ` · ${record.reason}` : ''}`;
 }
 
-export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError, autoRefresh, takeOrigin, close, edit, mark, archive, remove, rebind, copy, pin, switchDesktop, reveal, code, connect, disconnect, refresh, refreshSubscription, subscriptionQueryId, jumpSettings, busy, refreshing, codexReady, quotaNow, privateWindow, setPrivateWindow, loginStage, automaticLogin, cancelLogin, copyLoginLink, fingerprintJob, fingerprintOtherBusy, fingerprintError, startFingerprint, cancelFingerprint}:
+export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError, autoRefresh, takeOrigin, close, edit, mark, archive, remove, rebind, copy, pin, switchDesktop, reveal, code, disconnect, refresh, refreshSubscription, subscriptionQueryId, busy, refreshing, quotaNow, fingerprintJob, fingerprintError, startFingerprint, cancelFingerprint}:
   {account: Account; conflictPeer: Pick<Account, 'number' | 'archivedAt'> | null; acceptEmail:()=>void; syncBusy:boolean; syncError:string; autoRefresh: boolean; takeOrigin: () => DOMRect | null; close: () => void; edit: () => void; mark: (status: Account['availability']) => void;
     archive: () => void; remove: () => void; rebind: () => void; copy: (kind: string) => void; pin: () => Promise<unknown>; switchDesktop: (direct:'authorize'|'switch'|'revoke'|false) => void; reveal: () => Promise<string>; code: () => Promise<Code>;
-    connect: (automatic: boolean) => void; disconnect: () => void; refresh: () => void; refreshSubscription:()=>void; subscriptionQueryId:string|null; jumpSettings: () => void; busy: string; refreshing: boolean; codexReady: boolean; quotaNow: number;
-    privateWindow: boolean; setPrivateWindow: (value: boolean) => void; loginStage: LoginStage | null; automaticLogin: boolean;
-    cancelLogin: () => void; copyLoginLink: () => void; fingerprintJob: FingerprintJob | null; fingerprintOtherBusy: boolean; fingerprintError: string;
+    disconnect: () => void; refresh: () => void; refreshSubscription:()=>void; subscriptionQueryId:string|null; busy: string; refreshing: boolean; quotaNow: number;
+    fingerprintJob: FingerprintJob | null; fingerprintError: string;
     startFingerprint: (model: string, effort: string) => void; cancelFingerprint: () => void;}) {
   const [password, setPassword] = useState('');
   const [otp, setOtp] = useState<Code | null>(null);
@@ -568,23 +560,13 @@ export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError,
   const [fingerprintModel, setFingerprintModel] = useState(account.fingerprint?.model || 'gpt-6.3-astra');
   const [fingerprintEffort, setFingerprintEffort] = useState(account.fingerprint?.effort || 'low');
   const fingerprint = account.fingerprint ?? null;
-  const fingerprintReason = fingerprintBlock(account) || (!codexReady ? '请在设置中选择 Codex CLI 程序，无需单独登录。':'');
+  const fingerprintReason = fingerprintBlock(account);
   const subscriptionLabel = (account.subscriptionSource==='subscription'?'订阅明细':account.subscriptionSource==='entitlement'?'工作区权益':'授权信息')
     + (account.subscriptionDevice ? ' · 团队同步自 '+account.subscriptionDevice : '');
   const ownFingerprintJob = fingerprintJob?.account === account.id ? fingerprintJob : null;
   const fingerprintBusy = !!ownFingerprintJob;
   const fingerprintCancelling = ownFingerprintJob?.cancelling ?? false;
   const busyAny = !!busy;
-  const signingIn = busy === 'connect';
-  const canCancel = !!loginStage && loginStage !== 'cancelling' && loginStage !== 'committing';
-  const canCopyLink = loginStage === 'waiting' || loginStage === 'manual';
-  const loginText = loginStage === 'cancelling' ? '正在取消登录…'
-    : loginStage === 'finishing' || loginStage === 'committing' ? '正在确认授权并读取额度…'
-    : loginStage === 'automating' ? '正在无痕窗口自动登录。若浏览器要求额外验证或授权，请在页面继续。'
-    : loginStage === 'manual' && automaticLogin ? '请在无痕窗口继续授权。若窗口未打开，可以复制链接。'
-    : loginStage === 'manual' ? (privateWindow ? '请打开浏览器的无痕窗口，复制授权链接并粘贴到地址栏。' : '请复制授权链接并在浏览器中打开。')
-    : loginStage === 'waiting' ? (privateWindow ? '请在浏览器的无痕窗口完成授权。若窗口未打开，可以复制链接。' : '请在浏览器中完成授权。')
-    : '正在准备 Codex 授权…';
 
   useEffect(() => {
     if (!password) return;
@@ -605,9 +587,8 @@ export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError,
     return () => { mounted = false; };
   }, [clock, otp, code]);
 
-  const desktopLogin = useContext(LocalAccount) === account.id;
+  const desktopLogin = useContext(LocalAccount) === account.id || !!account.desktopCurrent;
   const savedDesktop=!!(account.desktopSaved || account.instanceReady);
-  const [cliOpen,setCliOpen]=useState(false);
   const observation = account.observed;
   const unavailable = isManuallyUnavailable(account);
   const reported = detectedPlan(account);
@@ -664,7 +645,7 @@ export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError,
         <div className="connection-panel">
           {account.pendingEmail && <div className="connection-note" role="alert">
             团队邮箱已变更为 {account.pendingEmail}。此账号暂停同步。确认后将使用团队资料覆盖本机资料，保留历史用量。
-            {account.linkProfile ? '请先断开旧邮箱的独立 CLI。' :
+            {account.linkProfile ? '请先清理旧邮箱的历史关联。' :
               <Button disabled={busyAny || syncBusy} onClick={acceptEmail}>确认换绑并采用团队资料</Button>}
             {syncError && <p>{syncError}</p>}
           </div>}
@@ -677,8 +658,8 @@ export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError,
           <div className="connection-title"><ConnectionPill account={account}/>
             {observation && <span>{stationTime(observation.checkedAt)}</span>}</div>
           {unavailable ? <p className="connection-note">{account.availability==='frozen'
-            ? '冻结期间暂停额度检查和自动换号，断开独立 CLI 并清理本机桌面授权。解冻后需重新授权。'
-            : '已暂停额度检查和自动换号，断开独立 CLI，保留桌面 Codex 登录。'}</p>
+            ? '冻结期间暂停额度检查和自动换号，清理本机桌面授权。解冻后需重新授权。'
+            : '已暂停额度检查和自动换号，保留桌面 Codex 登录。'}</p>
             : !observation && <p>使用与本条记录相同的邮箱在浏览器登录 ChatGPT，授权后回到此页面。</p>}
           {observation && <dl>
             <div><dt>授权邮箱</dt><dd>{observation.email || '—'}</dd></div>
@@ -692,41 +673,17 @@ export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError,
           {savedDesktop && !desktopLogin && account.desktopIssue && <p className="connection-note" role="status">{account.desktopIssue} 显示上次成功核验的数据。</p>}
           {(account.subscriptionUntil || account.subscriptionSource==='free') && <p data-hint={account.subscriptionCheckedAt?'订阅查询于 '+formatDate(account.subscriptionCheckedAt,true):'来自上次登录授权'}>
             {account.subscriptionSource==='free'?'当前无有效付费订阅':`订阅有效至 ${formatDate(account.subscriptionUntil,true)} · ${subscriptionLabel}`}</p>}
-          {(savedDesktop || desktopLogin || (account.linkProfile && observation && observation.state!=='reauth')) && !signingIn && <div className="connection-actions">
-            <Button disabled={busyAny || unavailable || refreshing} onClick={refresh}><RefreshCw size={15}/>{refreshing ? '检查中…' : savedDesktop?'刷新额度':account.linkProfile ? '刷新' : '刷新本机额度'}</Button>
-            {(savedDesktop||account.desktopCurrent)&&<Button disabled={busyAny||unavailable||!!subscriptionQueryId} onClick={refreshSubscription}>{subscriptionQueryId===account.id?'查询订阅中…':'刷新订阅'}</Button>}
+          {(savedDesktop || desktopLogin) && <div className="connection-actions">
+            <Button disabled={busyAny || unavailable || refreshing} onClick={refresh}><RefreshCw size={15}/>{refreshing ? '检查中…' : '刷新额度'}</Button>
+            {(savedDesktop||account.desktopCurrent)&&<Button disabled={busyAny||unavailable||subscriptionQueryId===account.id} onClick={refreshSubscription}>{subscriptionQueryId===account.id?'查询订阅中…':'刷新订阅'}</Button>}
           </div>}
-          <details className="cli-options" open={cliOpen || signingIn} onToggle={event=>setCliOpen(event.currentTarget.open)}>
-          <summary>高级 · 独立 CLI 连接</summary>
-          <p className="connection-note">仅在需要单独管理 CLI 登录时连接。桌面授权已支持指纹测试、额度查询和换号。</p>
-          {account.cliNeedsLogin && <p className="connection-note">当前状态和额度来自最近一次桌面核验。{account.linkedEmail?.toLowerCase() !== account.email.toLowerCase()
-            ? '独立 CLI 仍关联改绑前的邮箱，请重新连接。' : '独立 CLI 已暂停，如需使用请重新连接。'}</p>}
-          {codexReady && !signingIn && !unavailable && <label className="checkbox-text browser-preference">
-            <input type="checkbox" checked={privateWindow} disabled={busyAny} onChange={event => setPrivateWindow(event.target.checked)}/>
-            用无痕窗口打开授权
-          </label>}
-          {signingIn && <p className="login-progress" role="status">{loginText}</p>}
-          <div className="connection-actions">
-            {codexReady && !signingIn && <Button kind="primary" disabled={busyAny || unavailable || !account.hasPassword} onClick={() => connect(true)}
-              title={unavailable ? undefined : account.hasPassword ? '使用已保存的登录凭据在无痕窗口完成授权' : '请先保存登录密码'}>
-              <Code2 size={15}/> 自动连接 Codex CLI
-            </Button>}
-            {signingIn ? <>
-              <Button disabled={!canCancel} onClick={cancelLogin}><X size={15}/> 取消登录</Button>
-              {canCopyLink && <Button onClick={copyLoginLink}><Clipboard size={15}/> 复制授权链接</Button>}
-            </> : <Button disabled={busyAny || (codexReady && unavailable)} onClick={codexReady ? () => connect(false) : jumpSettings}>
-              <Link2 size={15}/>{!codexReady ? '设置 Codex CLI' : account.linkProfile ? '重新连接' : '连接 Codex'}
-            </Button>}
-            {account.linkProfile && !signingIn && <Button disabled={busyAny} kind="ghost" className="icon-button" aria-label="断开 Codex" title="断开 Codex" onClick={disconnect}><Unlink size={16}/></Button>}
-
-          </div>
-          </details>
+          {account.linkProfile && <Button disabled={busyAny} onClick={disconnect}><Unlink size={16}/>清理旧版关联</Button>}
           </>}
         </div>
       </div>
       <div className="detail-section fingerprint-section">
         <h4><Fingerprint size={16}/> 模型指纹测试</h4>
-        <p className="connection-note">{account.linkProfile?'沿用此账号的独立 CLI 连接。':'使用本机桌面授权，无需单独连接 CLI。'}Dubias 会发送 3 组挑战，消耗账号额度。结果为模型推测。</p>
+        <p className="connection-note">使用此账号的本机授权发送 3 组挑战，会消耗额度。Dubias 在本地评分，结果为模型推测。</p>
         <div className="fingerprint-controls">
           <label className="field"><span>测试模型</span>
             <select aria-label="指纹测试模型" disabled={fingerprintBusy} value={fingerprintModel} onChange={event => setFingerprintModel(event.target.value)}>
@@ -742,14 +699,13 @@ export function Detail({account, conflictPeer, acceptEmail, syncBusy, syncError,
           </label>
           {fingerprintBusy ? <Button disabled={fingerprintCancelling} onClick={cancelFingerprint}>
             <X size={15}/>取消测试
-          </Button> : <Button kind="primary" disabled={busyAny || fingerprintOtherBusy || !!fingerprintReason} onClick={() => startFingerprint(fingerprintModel, fingerprintEffort)}>
+          </Button> : <Button kind="primary" disabled={!!fingerprintReason} onClick={() => startFingerprint(fingerprintModel, fingerprintEffort)}>
             <Fingerprint size={15}/>发送指纹测试
           </Button>}
-          {fingerprint && !fingerprintBusy && <Button disabled={busyAny || fingerprintOtherBusy || !!fingerprintReason} onClick={() => startFingerprint(fingerprintModel, fingerprintEffort)}><RefreshCw size={15}/>重新测试</Button>}
+          {fingerprint && !fingerprintBusy && <Button disabled={!!fingerprintReason} onClick={() => startFingerprint(fingerprintModel, fingerprintEffort)}><RefreshCw size={15}/>重新测试</Button>}
         </div>
         {fingerprintReason && <small>{fingerprintReason}</small>}
-        {fingerprintBusy && <p className="login-progress" role="status">{fingerprintCancelling ? '正在取消指纹测试…' : '正在通过 Dubias CLI 发送 3 个指纹挑战。首次运行需先校验并准备工具，测试超时会保存结果。'}</p>}
-        {fingerprintOtherBusy && <small>其他账号正在运行指纹测试，仅对应账号可取消。</small>}
+        {fingerprintBusy && <p className="login-progress" role="status">{fingerprintCancelling ? '正在取消指纹测试…' : '正在使用本机授权发送 3 个指纹挑战。首次运行需先校验并准备工具，测试超时会保存结果。'}</p>}
         {fingerprintError && <p className="form-error" role="alert">{fingerprintError}</p>}
         {fingerprint && <div className="fingerprint-result">
           <div className="fingerprint-meta">
@@ -894,8 +850,8 @@ function WindowSetting({busy}: {busy: boolean}) {
   </>;
 }
 
-export function SettingsView({quickPreferences, book, onSave, choose, discover, trust, exportBackup, restore, busy, updateCard, theme, setTheme}:
-  {quickPreferences: ReactNode; book: Unlocked; onSave: (settings: Settings) => Promise<void>; choose: () => void; discover: () => void; trust: (value: boolean) => void; exportBackup: () => void; restore: () => void; busy: string; updateCard: ReactNode;
+export function SettingsView({quickPreferences, book, onSave, trust, exportBackup, restore, busy, updateCard, theme, setTheme}:
+  {quickPreferences: ReactNode; book: Unlocked; onSave: (settings: Settings) => Promise<void>; trust: (value: boolean) => void; exportBackup: () => void; restore: () => void; busy: string; updateCard: ReactNode;
     theme: Theme; setTheme: (theme: Theme) => void;}) {
   const [settings, setSettings] = useState(book.settings);
   const proxy = book.proxyReport;
@@ -903,8 +859,8 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
   const variables = (names: string[] | null) => names === null ? '无法读取' : names.join('、') || '未设置';
   const changed = Object.keys(settings).some(key => JSON.stringify(settings[key as keyof Settings]) !== JSON.stringify(book.settings[key as keyof Settings]));
   const selection = settings.autoRefreshAccounts;
-  const selectable = book.accounts.filter(row => row.linkProfile || row.desktopSaved || row.instanceReady || selection?.includes(row.id));
-  const select = (label: string, field: 'lockMinutes' | 'autoRefreshMinutes' | 'reviewDays', choices: [number, string][]) => (
+  const selectable = book.accounts.filter(row => row.desktopCurrent || row.desktopSaved || row.instanceReady || selection?.includes(row.id));
+  const select = (label: string, field: 'lockMinutes' | 'reviewDays', choices: [number, string][]) => (
     <label className="settings-row"><span>{label}</span><span className="select-wrap">
       <select aria-label={label} value={settings[field]} onChange={event => setSettings({...settings, [field]: Number(event.target.value)})}>
         {choices.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
@@ -951,10 +907,8 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
         <input type="checkbox" checked={settings.smartMonitor} disabled={!settings.desktopMonitor}
           onChange={e=>setSettings({...settings,smartMonitor:e.target.checked})}/>
       </label>
-      {book.devices?.enabled?<div className="settings-row"><span>Codex 自动刷新</span><small>团队同步期间已暂停独立 CLI 刷新</small></div>:
-      select('Codex 自动刷新', 'autoRefreshMinutes', [[5, '每 5 分钟'], [10, '每 10 分钟'], [0, '关闭']])}
       <label className="settings-row">
-        <span className="path-info"><strong>后台检查范围</strong><small>适用于桌面授权和独立 CLI，手动刷新不限。</small></span>
+        <span className="path-info"><strong>后台检查范围</strong><small>适用于已授权账号，手动刷新不限。</small></span>
         <span className="select-wrap"><select aria-label="后台检查范围" disabled={!!busy}
           value={selection === null ? 'all' : 'selected'}
           onChange={event => setSettings({...settings, autoRefreshAccounts: event.target.value === 'all' ? null : book.settings.autoRefreshAccounts ?? []})}>
@@ -963,7 +917,7 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
       </label>
       {selection !== null && <div className="refresh-scope">
         <small role="status">{selection.length ? `已选择 ${selection.length} 个账号` : '未选择账号，后台检查为零。'}
-          {!settings.desktopMonitor && (!settings.autoRefreshMinutes || book.devices?.enabled) && ' 当前已关闭自动刷新。'}</small>
+          {!settings.desktopMonitor && ' 当前已关闭自动刷新。'}</small>
         {selectable.length > 0 && <div role="group" aria-label="指定后台检查账号">
           {selectable.map(row => <label key={row.id}>
             <input type="checkbox" disabled={!!busy} checked={selection.includes(row.id)}
@@ -972,18 +926,14 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
             <span data-hint={row.email}>{row.number} · {row.email}</span>
             <small>{row.pendingDisconnect ? '断开待核对' : isManuallyUnavailable(row) ? (row.availability==='frozen'?'冻结中':'已停用') :
               row.observed?.state === 'reauth' || row.observed?.state === 'identityMismatch' ? '已暂停' :
-              row.linkProfile || row.desktopSaved || row.instanceReady ? '' : '未连接'}</small>
+              row.desktopCurrent || row.desktopSaved || row.instanceReady ? '' : '未连接'}</small>
           </label>)}
         </div>}
       </div>}
     </section>
-    <section id="pref-2" className="settings-card" aria-label="Codex CLI"><div className="settings-heading"><div className="section-icon"><Code2 size={21}/></div><h3>Codex CLI</h3></div>
-      <div className="settings-row"><span className="path-info"><strong>{book.codexPath ? '已找到 Codex CLI' : '当前未找到 Codex CLI'}</strong>
-        {book.codexPath && <small>{book.codexPath}</small>}</span>
-        <div className="row-chips wrap"><Button disabled={!!busy} onClick={discover}>{busy === 'discover' ? '查找中…' : '自动查找'}</Button>
-        <Button disabled={!!busy} onClick={choose}>选择程序</Button></div></div>
+    <section id="pref-2" className="settings-card" aria-label="账号授权"><div className="settings-heading"><div className="section-icon"><Code2 size={21}/></div><h3>账号授权</h3></div>
       <label className="settings-row"><span className="path-info"><strong>登录浏览器</strong>
-        <small>首次授权和自动登录使用无痕窗口。手动授权时可在账号详情中调整。</small></span>
+        <small>授权时使用无痕窗口。</small></span>
         <span className="select-wrap"><select aria-label="登录浏览器" value={settings.browser} disabled={!!busy}
           onChange={event => setSettings({...settings, browser: event.target.value})}>
           <option value="system">系统默认</option>
@@ -994,7 +944,7 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
         </select><ChevronDown size={14}/></span></label>
       <label className="settings-row">
         <span className="path-info"><strong>Codex 代理变量</strong>
-          <small>下次启动 CLI 时生效。自动模式依次检查启动环境、用户环境和 Windows 系统代理。</small>
+          <small>下次请求时生效。自动模式依次检查启动环境、用户环境和 Windows 系统代理。</small>
         </span>
         <span className="select-wrap"><select aria-label="Codex 代理变量" value={settings.codexProxy} disabled={!!busy}
           onChange={event => setSettings({...settings, codexProxy: event.target.value as Settings['codexProxy']})}>
@@ -1013,7 +963,7 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
           proxy.source === 'off' ? '已关闭代理变量传递。' : '启动环境与用户环境不同。请核对启动参数，环境更新后可重新打开应用。'}</small>
         <details className="settings-help"><summary>查看变量来源</summary>
           <p>启动环境 · {variables(proxy.process)}<br/>用户环境 · {variables(proxy.user)}<br/>系统代理 · {variables(proxy.system ?? null)}</p>
-          <p>仅列出非空变量名。代理与绕行规则来自同一组设置。实际网络路径还取决于 CLI 自身配置和系统代理。</p>
+          <p>仅列出非空变量名。代理与绕行规则来自同一组设置。</p>
         </details>
       </div>
       <details className="settings-help"><summary>如何连接账号</summary><p>在账号详情中点「授权 Codex」，使用对应邮箱完成一次浏览器授权。此后点「一键切换」。指纹测试也可以使用桌面授权。</p></details>
@@ -1030,7 +980,7 @@ export function SettingsView({quickPreferences, book, onSave, choose, discover, 
           <small>共 {book.accounts.length} 个账号</small></span>
           <strong>{manualStatusSummary(book.accounts)}</strong></div>
         <div className="settings-row"><span className="path-info"><strong>加密备份</strong>
-          <small>保存账号资料、凭据、手动状态、核验时间和消费账本。恢复时合并去重，换机后需重新连接 Codex。</small></span><div className="row-chips wrap">
+          <small>保存账号资料、凭据、手动状态、核验时间和消费账本。恢复时合并去重，换机后需重新授权。</small></span><div className="row-chips wrap">
           <Button disabled={!!busy} onClick={exportBackup}><ArrowDownToLine size={16}/> 导出备份</Button>
           <Button disabled={!!busy} onClick={restore}><ArchiveRestore size={16}/> 恢复备份</Button>
         </div></div>

@@ -216,7 +216,7 @@ function Scope(){
   return <aside className="device-box device-scope">
     <h2><ShieldCheck size={20}/>同步范围</h2>
     <div><LockKeyhole/><section><h3>端到端加密</h3><p>同步团队账号资料、手动保存的密码、二次验证密钥和每台设备最近一次已归属请求的时间。工牌同步设备累计绩效和近七天用量汇总。本机 Codex 核验后，团队账号的套餐、订阅到期日、额度和状态仅同步到有权接收该账号的设备。</p></section></div>
-    <div><Laptop/><section><h3>仅保留在本机</h3><p>Codex 会话、登录缓存、CLI 绑定、消费账本与日志。换号时只在当前设备授权。</p></section></div>
+    <div><Laptop/><section><h3>仅保留在本机</h3><p>Codex 会话、登录缓存、消费账本与日志。换号时只在当前设备授权。</p></section></div>
     <div><Cloud/><section><h3>服务端可见</h3><p>设备名称、身份和合同、最近连接时间、同步版本、密文大小，以及账号标识、编号和邮箱的比对值、认领关系及变更时间。</p></section></div>
   </aside>
 }

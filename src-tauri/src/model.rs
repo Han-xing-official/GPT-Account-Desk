@@ -393,7 +393,7 @@ pub fn team_plan(plan: Option<&str>) -> bool {
 impl AccountInfo {
     /// Match the plan groups shown by the client. A missing or unrecognised
     /// value must never erase the last known subscription.
-    pub fn remember_cli_plan(&mut self, observation: &Observation) {
+    pub fn remember_verified_plan(&mut self, observation: &Observation) {
         if !matches!(observation.state, ConnectionState::Connected)
             || observation.identity_unverified
             || observation.user_id.is_none()
@@ -630,7 +630,7 @@ impl Account {
             });
         }
         self.track_observation(&observation);
-        self.info.remember_cli_plan(&observation);
+        self.info.remember_verified_plan(&observation);
         self.desktop = Some(observation);
     }
 
@@ -983,6 +983,7 @@ impl AccountInput {
 }
 
 impl Settings {
+    #[cfg(test)]
     pub fn refresh_selected(&self, id: Uuid) -> bool {
         self.auto_refresh_minutes > 0
             && self
@@ -1207,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn only_verified_cli_plans_replace_the_saved_plan() {
+    fn only_verified_plans_replace_the_saved_plan() {
         let (mut rows, _) = crate::import::plan(
             "sample@example.com----example----",
             &[],
@@ -1222,23 +1223,23 @@ mod tests {
             workspace_id: None,
             plan: Some("pro".into()),
         });
-        info.remember_cli_plan(&observation);
+        info.remember_verified_plan(&observation);
         assert_eq!(info.plan, Plan::Free);
         observation.online_verified_at = Some(1);
-        info.remember_cli_plan(&observation);
+        info.remember_verified_plan(&observation);
         assert_eq!(info.plan, Plan::Pro200);
         for plan in [None, Some("unknown"), Some("unsupported")] {
             observation.plan = plan.map(String::from);
-            info.remember_cli_plan(&observation);
+            info.remember_verified_plan(&observation);
             assert_eq!(info.plan, Plan::Pro200);
         }
         observation.plan = Some("plus".into());
         observation.identity_unverified = true;
-        info.remember_cli_plan(&observation);
+        info.remember_verified_plan(&observation);
         assert_eq!(info.plan, Plan::Pro200);
         observation.identity_unverified = false;
         observation.email = Some("another@example.com".into());
-        info.remember_cli_plan(&observation);
+        info.remember_verified_plan(&observation);
         assert_eq!(info.plan, Plan::Pro200);
     }
 

@@ -23,7 +23,6 @@ export type Availability = keyof typeof availabilityLabels;
 export type StatusFilter = keyof typeof statusFilterLabels;
 export type Rebind = keyof typeof rebindLabels;
 export type TwoFactor = keyof typeof factorLabels;
-export type LoginStage = 'starting' | 'automating' | 'waiting' | 'manual' | 'finishing' | 'cancelling' | 'committing';
 export type ConnectionState = keyof typeof connectionLabels;
 
 export type QuotaStatus = 'available' | 'limitReached' | 'workspaceLimited' | 'unknown';
@@ -308,7 +307,6 @@ export interface Account {
   observed: Observation | null;
   observedOnDesktop?: boolean;
   desktopCurrent?:boolean;
-  cliNeedsLogin?: boolean;
   desktopRevokePending?:boolean;
   subscriptionCheckedAt?:number;
   subscriptionDevice?:string;
@@ -384,7 +382,6 @@ export interface Unlocked {
   accountFilters: AccountFilters;
   team: TeamView;
   devices?:DeviceState|null;
-  codexPath: string | null;
   proxyReport: {
     source: 'process' | 'user' | 'system' | 'off';
     process: string[]; user: string[] | null; system?: string[] | null; effective: string[] | null;
@@ -511,9 +508,7 @@ export function legacyConflictPeer(row: Account, book: Unlocked): Pick<Account, 
 
 export function connectionState(account: Account): ConnectionState | undefined {
   if (!account.observed) return;
-  if (account.cliNeedsLogin && account.observedOnDesktop && account.observed.state === 'connected'
-    && account.observed.email?.toLowerCase() === account.email.toLowerCase()) return 'connected';
-  return account.linkedEmail && account.email.toLowerCase() !== account.linkedEmail.toLowerCase()
+  return account.observed.email && account.email.toLowerCase() !== account.observed.email.toLowerCase()
     ? 'identityMismatch' : account.observed.state;
 }
 

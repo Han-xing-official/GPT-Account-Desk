@@ -240,7 +240,7 @@ export function TeamDesk(p:Props){
       <fieldset disabled={working||p.busy}>
         {current==='个人工作台'&&<div className="k-work">
           {t.connected&&(!saved||ws)?<Profile key={t.userId+'-'+me?.grade+'-'+t.userName} p={p} ws={ws} act={act}/>:<Connection key={t.teamId} p={p} act={act}/>}
-          <section className="k-panel"><h3>数据与权限</h3><p>个人账号归本人所有。手动刷新、编辑、登录与 CLI 绑定不会上报。团队仅接收主动提供的目录信息和检测时的汇总。</p>
+          <section className="k-panel"><h3>数据与权限</h3><p>个人账号归本人所有。手动刷新、编辑与本机授权不会上报。团队仅接收主动提供的目录信息和检测时的汇总。</p>
             <p>团队发放记录不包含登录凭据。请使用本人授权的身份访问服务。合同到期后停止团队活动，历史发放记录保留。</p>
             <Button onClick={()=>p.open('accounts')}>打开账号枢纽 <ArrowUpRight size={16}/></Button></section>
         </div>}

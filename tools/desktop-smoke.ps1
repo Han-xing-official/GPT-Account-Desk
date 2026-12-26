@@ -5,7 +5,7 @@ param(
     [ValidateRange(1024,65535)]
     [int]$Port = 19746,
     [ValidateSet('Offline','DefaultLogs','LivePrice','LiveRadar','Ranking','Market','Update','UpdateLive','Pool','Compact','Team','TeamLive','CodexSafety','Health','Rebind','Fingerprint','Archive','Editor','Cluster','Performance','PerformanceLarge')]
-    [string]$Scenario = 'Offline',
+    [string]$Scenario = 'Team',
     [switch]$SkipClipboard
 )
 
@@ -116,10 +116,6 @@ try {
 
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $run 'webview'
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port --remote-debugging-address=127.0.0.1"
-    if ($Scenario -eq 'Team') {
-        Invoke-SmokeNode 'preload' @((Join-Path $PSScriptRoot 'codex-login-smoke.mjs'), 'preload', $data)
-        $env:NODE_OPTIONS = '--require "' + (Join-Path $data 'qa-login-preload.cjs').Replace('\','/') + '"'
-    }
     $app = Start-Process -FilePath $program -ArgumentList '--data-dir', ('"' + $data + '"') -WindowStyle Hidden -PassThru
     $env:NODE_OPTIONS = $previousNodeOptions
     $env:PATH = $previousPath
@@ -162,7 +158,7 @@ try {
     }
     if ($CheckStoreDiscovery) { $mode = 'store' }
     $clipboardMode = if ($SkipClipboard) { 'skip-clipboard' } else { 'check-clipboard' }
-    Invoke-SmokeNode 'verify' @((Join-Path $PSScriptRoot 'desktop-smoke.mjs'), $mode, $data, $endpoint, $run, $app.Id, $clipboardMode)
+    Invoke-SmokeNode 'verify' @((Join-Path $PSScriptRoot 'desktop-smoke.mjs'), $mode, $data, $endpoint, $run, $app.Id, $clipboardMode, (Get-FileHash -LiteralPath $program).Hash)
     if ($Scenario -eq 'Cluster') {
         Start-Sleep -Milliseconds 550
         $app.Refresh()

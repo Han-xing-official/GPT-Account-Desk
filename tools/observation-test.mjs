@@ -206,31 +206,40 @@ console.log('PASS: empty and unsuccessful samples clear the previous desktop bad
 let timer,wait,manual;
 globalThis.window={
   setTimeout:(fn,ms)=>{assert(!timer); timer=fn;wait=ms;return 1;},
-  clearTimeout:id=>{assert.equal(id,1);timer=undefined;}
+  clearTimeout:id=>{if(id!==undefined)assert.equal(id,1);timer=undefined;}
 };
 state.length=0;
 const manualHook=load('local-login.tsx',{...deps,...mock,'@tauri-apps/api/core':{
   invoke:async(cmd,args)=>{
-    if(cmd==='monitor_desktop')return null;
+    assert.equal(cmd,'monitor_desktop');
+    if(args.automatic)return null;
     manual={cmd,args};
     return identity;
   }
 }});
-function withCli(){
+function withAuth(monitoring=true){
   cursor=0;effects=[];
-  return manualHook.useLocalLogin({accounts:[row],vaultGeneration:1,codexPath:'mock',settings:{desktopMonitor:true}},false);
+  return manualHook.useLocalLogin({accounts:[row],vaultGeneration:1,settings:{desktopMonitor:monitoring}},false);
 }
-const initial=withCli();
+const initial=withAuth();
 effects.forEach(fn=>fn());
 assert.equal(wait,1500);
 await initial.refresh(row.id);
-assert.deepEqual(manual,{cmd:'local_codex_identity',args:{force:true,expectedAccount:row.id}});
-assert.equal(withCli().accountId,row.id);
+assert.deepEqual(manual,{cmd:'monitor_desktop',args:{automatic:false,expectedAccount:row.id}});
+assert.equal(withAuth().accountId,row.id);
 assert.equal(wait,60000);
 const poll=timer;
 timer=undefined;
 await poll();
-assert.equal(withCli().accountId,undefined);
+assert.equal(withAuth().accountId,undefined);
+state.length=0;timer=undefined;manual=undefined;
+const disabled=withAuth(false);
+effects.forEach(fn=>fn());
+assert.equal(timer,undefined);
+await disabled.refresh(row.id);
+assert.deepEqual(manual,{cmd:'monitor_desktop',args:{automatic:false,expectedAccount:row.id}});
+assert.equal(timer,undefined);
+console.log('PASS: disabled monitoring permits a one-shot check without scheduling further requests');
 console.log('PASS: explicit check replaces the initial timer and the next monitor clears a signed-out account');
 const {updateHidden}=load('app-updates.tsx',{...mock,'../package.json':{},'./ui':{}});
 const snooze={version:'1',until:1000};

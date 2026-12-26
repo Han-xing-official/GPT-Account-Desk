@@ -9,6 +9,27 @@ use std::{
 };
 use tauri::State;
 
+// Read once at startup. The installer can replace the file at the same path
+// while the previous process is still running.
+pub(crate) struct RunningBuild(Option<String>);
+
+impl RunningBuild {
+    pub(crate) fn capture() -> Self {
+        let digest = (|| -> io::Result<String> {
+            let mut image = File::open(std::env::current_exe()?)?;
+            let mut hash = Sha256::new();
+            io::copy(&mut image, &mut hash)?;
+            Ok(format!("{:X}", hash.finalize()))
+        })();
+        Self(digest.ok())
+    }
+}
+
+#[tauri::command]
+pub(crate) fn running_build(build: State<'_, RunningBuild>) -> Option<String> {
+    build.0.clone()
+}
+
 const RELEASES: &str = "https://github.com/TakaraMiyuki/GPT-Account-Desk/releases";
 const ATOM: &str = "https://github.com/TakaraMiyuki/GPT-Account-Desk/releases.atom";
 const API: &str = "repos/TakaraMiyuki/GPT-Account-Desk/releases";

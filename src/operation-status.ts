@@ -30,6 +30,8 @@ export function reasonFor(text:string):Reason {
   if(/访问已暂停|访问已冻结|分发能力/.test(text))return 'suspended';
   if(/断开团队|退出团队的请求/.test(text))return 'disconnect';
   if(/邮箱换绑|本机邮箱与团队/.test(text))return 'email';
+  if(/请求受限|请求限流/.test(text))return 'throttled';
+  if(/在线核对连接中断|在线核对服务暂时不可用/.test(text))return 'network';
   if(/重新授权|授权被拒绝/.test(text))return 'denied';
   if(/工作区|身份|登录与当前账号簿/.test(text))return 'identity';
   if(/权限|拒绝此操作/.test(text))return 'permission';

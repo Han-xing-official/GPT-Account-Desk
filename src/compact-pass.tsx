@@ -9,14 +9,14 @@ import './compact-pass.css';
 
 type Props = {
   accounts: Account[]; now: number; selectedId: string; select: (id: string) => void;
-  cliReady:boolean; locked: boolean; refreshing: boolean; refresh?: (id: string) => void; expand: () => void; error?: string;
+  locked: boolean; refreshing: boolean; refresh?: (id: string) => void; expand: () => void; error?: string;
 };
 
-export function CompactPass({accounts, now, selectedId, select, locked, refreshing, refresh, expand, error, cliReady}: Props) {
+export function CompactPass({accounts, now, selectedId, select, locked, refreshing, refresh, expand, error}: Props) {
   const {ordered, index, account, awaitingScore} = usePassDeck(accounts, now, selectedId, refreshing);
   const local = useContext(LocalAccount);
   const canRefresh = !!account && !isManuallyUnavailable(account) && !account.pendingDisconnect && !account.pendingEmail &&
-    (!!account.desktopSaved || !!account.instanceReady || account.id === local || (!!account.linkProfile && cliReady));
+    (!!account.desktopSaved || !!account.instanceReady || account.id === local || !!account.desktopCurrent);
   const observation = account && displayObservation(account, now);
   const verified = observation?.onlineVerifiedAt;
   const stale = observation && quotaStale(observation, now);
@@ -53,7 +53,7 @@ export function CompactPass({accounts, now, selectedId, select, locked, refreshi
     </section>
     <footer className="compact-foot">
       <button className="compact-status" type="button" data-fresh={!!verified && !stale} aria-label="刷新当前账号额度"
-        disabled={!canRefresh || account?.observed?.state === 'reauth' || !refresh || refreshing} onClick={() => account && refresh?.(account.id)} data-hint={!canRefresh ? "返回完整工作台，连接 Codex 或检测本机登录" : "刷新当前账号额度"}>
+        disabled={!canRefresh || !refresh || refreshing} onClick={() => account && refresh?.(account.id)} data-hint={!canRefresh ? "返回完整工作台，授权账号或检测本机登录" : "刷新当前账号额度"}>
         <RefreshCw className={refreshing ? 'spin' : undefined} size={11}/>{error || (locked ? '已锁定' : account ? status : '等待账号')}
       </button>
       <div className="compact-pager">

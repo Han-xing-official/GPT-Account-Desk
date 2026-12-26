@@ -1035,9 +1035,6 @@ pub fn annotate(devices: &Value, account: &Account, out: &mut Value) {
         }
     }
 }
-pub fn configured(v: &Vault, p: &Path) -> bool {
-    v.device_store(p).is_ok_and(|(_, f)| f.exists())
-}
 pub fn summary(v: &Vault, p: &Path) -> Value {
     match load(v, p) {
         Ok(Some(s)) => {
@@ -3966,7 +3963,7 @@ async fn process(state: &AppState, action: Action, generation: u64) -> Result<Va
                         let row = crate::get_account(&v.book.accounts, account)?;
                         v.check_edit_version(row, Some(&edit))?;
                         if row.link.is_some() {
-                            return Err("请先断开旧邮箱的独立 CLI，再确认团队换绑。".into());
+                            return Err("请先清理旧邮箱的历史关联，再确认团队换绑。".into());
                         }
                         let mut book = v.book.clone();
                         let updated = crate::get_account_mut(&mut book.accounts, account)?;

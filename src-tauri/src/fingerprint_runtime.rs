@@ -18,7 +18,7 @@ const ENTRY: &str = "node_modules/lmfpd/bin/fpd.js";
 const START_GATE: &str = "
 const { pathToFileURL } = require('node:url');
 process.stdin.once('data', () => {
-    process.stdin.destroy();
+    if (process.argv[1].endsWith('detector.mjs')) process.stdin.pause(); else process.stdin.destroy();
     import(pathToFileURL(process.argv[1]).href).catch(error => {
         console.error(error.message);
         process.exitCode = 1;
@@ -71,16 +71,55 @@ impl Runtime {
         if !output.status.success() || !dir.join(ENTRY).is_file() {
             return Err("无法安装或校验锁定的指纹工具，请检查 Node.js、npm 和网络。".into());
         }
+        std::fs::write(
+            dir.join("detector.mjs"),
+            include_str!("fingerprint_runtime/detector.mjs"),
+        )
+        .map_err(|_| "无法准备指纹评分程序。")?;
         Ok(Self { node, root })
     }
 
-    pub(crate) fn command(&self, profile: &Path, proxy: Mode) -> Result<Command, String> {
+    pub(super) async fn score<F, Fut>(
+        &self,
+        model: &str,
+        effort: &str,
+        sample: F,
+    ) -> Result<Output, String>
+    where
+        F: FnOnce([String; 3]) -> Fut,
+        Fut: std::future::Future<Output = Vec<serde_json::Value>>,
+    {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
         let dir = self.root.path();
-        let mut command = node_command(&self.node, &dir.join(ENTRY), dir, proxy)?;
-        command
-            .env("CODEX_HOME", profile)
-            .env("FPD_NO_UPDATE_CHECK", "1");
-        Ok(command)
+        let mut command = node_command(&self.node, &dir.join("detector.mjs"), dir, Mode::Off)?;
+        command.args([model, effort]).stderr(Stdio::null());
+        let failed = "指纹评分程序未能完成，请检查 Node.js 和工具版本。";
+        let (_job, mut child, mut input) = start(command).await.map_err(|_| failed)?;
+        let mut output = BufReader::new(child.stdout.take().ok_or(failed)?).take(1024 * 1024);
+        let mut line = String::new();
+        output.read_line(&mut line).await.map_err(|_| failed)?;
+        let prompts: [String; 3] = serde_json::from_str(&line).map_err(|_| failed)?;
+        if prompts.iter().any(|p| p.is_empty() || p.len() > 32768) {
+            return Err(failed.into());
+        }
+        let replies = sample(prompts).await;
+        let bytes = serde_json::to_vec(&replies).map_err(|_| failed)?;
+        input.write_all(&bytes).await.map_err(|_| failed)?;
+        drop(input);
+        let mut stdout = Vec::new();
+        output.read_to_end(&mut stdout).await.map_err(|_| failed)?;
+        if output.limit() == 0 {
+            return Err(failed.into());
+        }
+        let status = child.wait().await.map_err(|_| failed)?;
+        if !status.success() {
+            return Err(failed.into());
+        }
+        Ok(Output {
+            status,
+            stdout,
+            stderr: vec![],
+        })
     }
 }
 
@@ -115,7 +154,6 @@ fn node_command(node: &Path, entry: &Path, dir: &Path, proxy: Mode) -> Result<Co
         .stderr(Stdio::piped())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .kill_on_drop(true);
-    // A native Codex child uses the Windows user profile and standard tools.
     for key in [
         "SystemRoot",
         "WINDIR",
@@ -146,7 +184,13 @@ fn node_command(node: &Path, entry: &Path, dir: &Path, proxy: Mode) -> Result<Co
     Ok(command)
 }
 
-pub(crate) async fn run(mut command: Command) -> io::Result<Output> {
+async fn start(
+    mut command: Command,
+) -> io::Result<(
+    OwnedHandle,
+    tokio::process::Child,
+    tokio::process::ChildStdin,
+)> {
     // SAFETY: create an unnamed, non-inheritable job and give its sole handle to OwnedHandle.
     let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     if raw.is_null() {
@@ -180,6 +224,10 @@ pub(crate) async fn run(mut command: Command) -> io::Result<Output> {
         .take()
         .ok_or_else(|| io::Error::other("missing startup pipe"))?;
     gate.write_all(b"\n").await?;
+    Ok((job, child, gate))
+}
+async fn run(command: Command) -> io::Result<Output> {
+    let (_job, child, gate) = start(command).await?;
     drop(gate);
     // Dropping this future on cancel or timeout closes the job for the whole process tree.
     child.wait_with_output().await
@@ -217,7 +265,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dropping_the_worker_stops_its_mock_codex_child() {
+    async fn dropping_the_worker_stops_its_mock_child() {
         let (node, _) = find_node().expect("Node.js with npm is required by the test toolchain");
         let temp = tempfile::tempdir().unwrap();
         let entry = temp.path().join("worker.cjs");

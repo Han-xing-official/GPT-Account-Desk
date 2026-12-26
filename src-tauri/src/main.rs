@@ -41,9 +41,7 @@ mod vault;
 mod window_behavior;
 
 use fs2::FileExt;
-use model::{
-    now, Account, AccountFilters, AccountInput, Availability, ConnectionState, Link, Settings,
-};
+use model::{now, Account, AccountFilters, AccountInput, Availability, ConnectionState, Settings};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -60,21 +58,12 @@ use zeroize::Zeroizing;
 
 const LOCKED: &str = "账号库已锁定，请先解锁。";
 const ALREADY_OPEN: &str = "账号簿已打开，请切换到已有窗口。";
-fn cli_block_reason(status: Availability) -> &'static str {
-    if status == Availability::Frozen {
-        "此账号冻结中，请先解除冻结。"
-    } else {
-        "此账号已手动标记为不可用，无法连接 Codex。"
-    }
-}
-
 struct Inner {
     verified_desktop: Option<desktop_monitor::VerifiedDesktop>,
     monitor: device_book::monitor::Schedule,
     current: Option<Vault>,
     generation: u64,
     notify_lock: bool,
-    codex_exe: Option<PathBuf>,
 }
 
 impl Inner {
@@ -105,7 +94,6 @@ impl Inner {
 struct AppState {
     path: PathBuf,
     profiles: PathBuf,
-    executable_config: PathBuf,
     device_token: PathBuf,
     inner: Mutex<Inner>,
     codex_jobs: codex_jobs::Jobs,
@@ -131,7 +119,7 @@ struct PendingLogin {
     attempt: Arc<login::Attempt>,
 }
 
-// A desktop cleanup and another account's CLI login can have independent
+// A desktop cleanup and another account's authorization can have independent
 // cancellation handles. A dropped command must retire only its own handle.
 struct LoginRegistration<'a> {
     attempts: &'a Mutex<HashMap<Uuid, PendingLogin>>,
@@ -167,12 +155,6 @@ impl AppState {
             .open(directory.join("instance.lock"))
             .map_err(|_| "无法打开账号簿。")?;
         file.try_lock_exclusive().map_err(|_| ALREADY_OPEN)?;
-        let executable_config = directory.join("codex-path.txt");
-        let codex_exe = fs::read_to_string(&executable_config)
-            .ok()
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute() && path.is_file())
-            .or_else(codex::executable_from_path);
         let path = directory.join("accounts.vault");
         let device_token = directory.join("trusted-device.dat");
         let mut current = if path.is_file() && device_token.is_file() {
@@ -187,7 +169,6 @@ impl AppState {
         Ok(Self {
             path,
             profiles: directory.join("codex"),
-            executable_config,
             device_token,
             inner: Mutex::new(Inner {
                 verified_desktop: None,
@@ -195,7 +176,6 @@ impl AppState {
                 current,
                 generation: 0,
                 notify_lock: false,
-                codex_exe,
             }),
             codex_jobs: Default::default(),
             desktop_job: tokio::sync::Mutex::new(()),
@@ -221,11 +201,6 @@ impl AppState {
     }
 
     fn view(&self, inner: &Inner) -> Value {
-        let executable = inner
-            .codex_exe
-            .as_deref()
-            .filter(|path| path.is_file())
-            .map(|path| path.to_string_lossy());
         match &inner.current {
             Some(vault) => {
                 let active = inner
@@ -285,7 +260,6 @@ impl AppState {
                             ) {
                                 value["observed"] = json!(sample);
                                 value["observedOnDesktop"] = Value::Bool(true);
-                                value["cliNeedsLogin"] = Value::Bool(true);
                             }
                         }
                         value
@@ -295,7 +269,7 @@ impl AppState {
                 // instead of serializing every account and reading twice under the lock.
                 let mut snapshot = json!({
                     "phase": "unlocked", "vaultGeneration": inner.generation,
-                    "tagPresets": vault.book.tag_presets,"settings": vault.book.settings, "accountFilters": vault.book.account_filters, "codexPath": executable,
+                    "tagPresets": vault.book.tag_presets,"settings": vault.book.settings, "accountFilters": vault.book.account_filters,
                     "proxyReport": vault.book.settings.codex_proxy.report(),
                     "usageSources": usage_commands::selected_sources(&vault.book), "usageManaged": usage_commands::managed_sources(self, &vault.book.accounts), "deviceTrusted": self.device_token.is_file(), "manualOrder": vault.book.manual_order, "hasCustomOrder": vault.book.has_custom_order,
                     "team": self.team.view()
@@ -368,8 +342,7 @@ impl AppState {
         cancelled
     }
 
-    // This guard outlives a vault lock/unlock or a remounted title bar. Managed
-    // profiles have their own directories and do not use the desktop login.
+    // This guard outlives a vault lock/unlock or a remounted title bar.
     fn reserve_desktop(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, &'static str> {
         let guard = self
             .desktop_job
@@ -454,6 +427,7 @@ fn desktop_account<'a>(
         id.workspace_id.as_deref(),
     )?;
     if row.is_manually_unavailable()
+        || row.archived_at.is_some()
         || row.pending_disconnect().is_some()
         || row.link.as_ref().is_some_and(|link| {
             match link.observation.state {
@@ -467,172 +441,6 @@ fn desktop_account<'a>(
         return Err("台账中的授权待核对，请先检查账号详情。");
     }
     Ok(Some(row))
-}
-
-#[tauri::command]
-async fn local_codex_identity(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    force: Option<bool>,
-    expected_account: Option<Uuid>,
-) -> Result<Option<Value>, String> {
-    let _desktop = state.reserve_desktop()?;
-    let (executable, generation, proxy) = {
-        let mut inner = state.guard()?;
-        let proxy = inner.vault()?.book.settings.codex_proxy;
-        let exe = inner
-            .codex_exe
-            .clone()
-            .ok_or("请先在设置中选择 Codex CLI。")?;
-        (exe, inner.generation, proxy)
-    };
-    if let Some(email) = desktop_monitor::current_email() {
-        if state
-            .guard()?
-            .vault()?
-            .book
-            .accounts
-            .iter()
-            .any(|row| row.is_manually_unavailable() && row.info.email.eq_ignore_ascii_case(&email))
-        {
-            return Ok(Some(
-                json!({"status":"review","message":"此账号已冻结或不可用，已暂停检测。"}),
-            ));
-        }
-    }
-    let session = codex::local_session(&executable, proxy).await;
-    let validate = |inner: &mut Inner| -> Result<(), String> {
-        let current_proxy = inner.vault()?.book.settings.codex_proxy;
-        if current_proxy != proxy
-            || inner.generation != generation
-            || inner.codex_exe.as_ref() != Some(&executable)
-        {
-            return Err("账号库或 Codex 配置已更改。".into());
-        }
-        Ok(())
-    };
-    let (server, identity) = match session {
-        Ok(Some(session)) => session,
-        Ok(None) => {
-            validate(&mut *state.guard()?)?;
-            return Ok(None);
-        }
-        Err(reason) => {
-            validate(&mut *state.guard()?)?;
-            return Ok(Some(
-                json!({"status": reason.status(), "message": reason.message()}),
-            ));
-        }
-    };
-    let mut error = None;
-    let target = {
-        let mut inner = state.guard()?;
-        validate(&mut inner)?;
-        let accounts = &inner.vault()?.book.accounts;
-        let account = desktop_account(accounts, &identity).unwrap_or_else(|reason| {
-            error = Some(reason);
-            None
-        });
-        account
-            .filter(|row| {
-                force.unwrap_or(false)
-                    || row
-                        .desktop
-                        .as_ref()
-                        .is_none_or(|last| now().saturating_sub(last.checked_at) >= 55)
-            })
-            .map(|row| row.info.id)
-    };
-    if expected_account.is_some() && target != expected_account {
-        return Ok(Some(json!({"identityChanged":true})));
-    }
-    // Only an explicit desktop check enters this path. Managed CLI
-    // refreshes, switches and background reconciliation never call it.
-    let mut verified = None;
-    let mut quota = None;
-    if target.is_some() {
-        let result = codex::desktop_quota(server, &identity, proxy).await;
-        let mut inner = state.guard()?;
-        validate(&mut inner)?;
-        let vault = inner.vault()?;
-        match result {
-            Ok(observation) => {
-                if !matches!(observation.state, ConnectionState::Connected) {
-                    return Err("未核验登录身份，未同步。".into());
-                }
-                // A unique email can still show an unverified local observation.
-                // It cannot pin ownership, earn a login badge or feed a team report.
-                let identified = !observation.identity_unverified && identity.user_id.is_some();
-                if identified {
-                    quota = observation.quota.clone();
-                }
-                if let Some(id) = target {
-                    if desktop_account(&vault.book.accounts, &identity)?.is_some_and(|row| {
-                        row.info.id == id
-                            && row.observation().is_none_or(|old| {
-                                old.online_verified_at <= observation.online_verified_at
-                            })
-                    }) {
-                        let mut book = vault.book.clone();
-                        let row = get_account_mut(&mut book.accounts, id)?;
-                        if identified {
-                            ownership::pin(row, &observation);
-                        }
-                        row.record_desktop(observation);
-                        if identified {
-                            book.desktop_seen(vault, &state.path, id);
-                        }
-                        vault.commit(&state.path, book)?;
-                        if identified {
-                            inner.monitor.resume(id);
-                            inner.verified_desktop =
-                                Some(desktop_monitor::VerifiedDesktop::new(generation, id));
-                            verified = Some(id);
-                        } else {
-                            error = Some(ownership::NO_ID);
-                        }
-                        let _ = app.emit("personal-changed", ());
-                    }
-                }
-            }
-            Err(codex::Failure::IdentityChanged) => {
-                // Do not return the initial identity as a verified desktop login.
-                return Ok(Some(json!({
-                    "identityChanged": true,
-                    "quotaError": codex::Failure::IdentityChanged.message()
-                })));
-            }
-            Err(reason) => {
-                return Ok(Some(
-                    json!({"status":reason.status(),"message":reason.message(),
-                    "email":identity.email,"userId":identity.user_id,"quotaError":reason.message(),"verifiedAccount":null}),
-                ));
-            }
-        }
-    }
-    validate(&mut *state.guard()?)?;
-    if let Some(id) = verified {
-        health::verified(&state, generation, id);
-    }
-    let mut team_error = None;
-    let mut team_checked = false;
-    if force == Some(true) {
-        if let (Some(id), Some(verified_quota)) = (verified, quota) {
-            match device_book::report(&state, generation, id, verified_quota).await {
-                Ok(sent) => team_checked = sent,
-                Err(reason) => {
-                    if device_book::ended(&reason) {
-                        device_book::notify_disconnect(&app, &reason);
-                    }
-                    team_error = Some(reason);
-                }
-            }
-        }
-    }
-    validate(&mut *state.guard()?)?;
-    Ok(Some(
-        json!({"email": identity.email, "userId": identity.user_id, "quotaError": error, "verifiedAccount": verified,"teamNumber":null,"teamChecked":team_checked,"teamError":team_error}),
-    ))
 }
 
 #[tauri::command]
@@ -993,28 +801,6 @@ async fn mark_accounts(
     Ok(state.view(&inner))
 }
 
-async fn release_profile(
-    state: &AppState,
-    exe: Option<&Path>,
-    profile: Uuid,
-    proxy: codex_proxy::Mode,
-) -> bool {
-    let home = state.profile(profile);
-    if disconnect::absent(&home) {
-        return true;
-    }
-    let Some(exe) = exe else {
-        return false;
-    };
-    if !disconnect::owned_directory(&state.profiles, &home) {
-        return false;
-    }
-    if codex::logout(exe, &home, proxy).await.is_err() {
-        return false;
-    }
-    disconnect::clear_local(&state.profiles, &home)
-}
-
 #[tauri::command]
 async fn remove_account(state: State<'_, AppState>, id: Uuid) -> Result<Value, String> {
     remove_from_book(&state, id).await
@@ -1022,9 +808,8 @@ async fn remove_account(state: State<'_, AppState>, id: Uuid) -> Result<Value, S
 
 async fn remove_from_book(state: &AppState, id: Uuid) -> Result<Value, String> {
     let _job = state.codex_jobs.start(CodexJob::Remove(id))?;
-    let (profile, exe, proxy) = {
+    let profile = {
         let mut inner = state.guard()?;
-        let exe = inner.codex_exe.clone();
         let vault = inner.vault()?;
         let mut book = vault.book.clone();
         device_book::guard_number(vault, &state.path, id, None)?;
@@ -1035,9 +820,6 @@ async fn remove_from_book(state: &AppState, id: Uuid) -> Result<Value, String> {
             .map(|link| link.profile);
         if let Some(profile) = profile {
             disconnect::ensure_exclusive(&book.accounts, id, profile)?;
-        }
-        if profile.is_some() && exe.as_ref().is_none_or(|path| !path.is_file()) {
-            return Err("请先恢复 Codex CLI 路径，以便移除此账号的本地授权。".into());
         }
         if quick_switch::has_instance(state, id) {
             return Err("请先在本机授权中解除该账号的独立实例，保留会话后再删除。".into());
@@ -1057,11 +839,11 @@ async fn remove_from_book(state: &AppState, id: Uuid) -> Result<Value, String> {
         }
         vault.commit(&state.path, book)?;
         vault.activity();
-        (profile, exe, vault.book.settings.codex_proxy)
+        profile
     };
     let cleanup = quick_switch::discard_cache(state, id);
     let warning = match profile {
-        Some(profile) if !release_profile(state, exe.as_deref(), profile, proxy).await => {
+        Some(profile) if !disconnect::clear_local(&state.profiles, &state.profile(profile)) => {
             Some("记录已删除，但 Codex 本地授权清理失败。")
         }
         _ if cleanup.is_err() => Some("记录已删除，但本机快速换号缓存清理失败。"),
@@ -1258,87 +1040,6 @@ fn selected_path(selection: Option<FilePath>) -> Result<Option<PathBuf>, String>
         .transpose()
 }
 
-// Store updates replace the versioned WindowsApps directory. Explorer's PATH
-// normally does not include the embedded CLI, even if a developer shell does.
-async fn recover_codex(app: AppHandle) {
-    let state = app.state::<AppState>();
-    let mut timer = tokio::time::interval(Duration::from_secs(60));
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        timer.tick().await;
-        let missing = |inner: &Inner| inner.codex_exe.as_ref().is_none_or(|path| !path.is_file());
-        if !state.guard().is_ok_and(|inner| missing(&inner)) {
-            continue;
-        }
-        let Some(executable) = codex::discover_executable().await else {
-            continue;
-        };
-        let Ok(mut inner) = state.guard() else { return };
-        if !missing(&inner) {
-            continue;
-        }
-        let _ = vault::write_atomic(
-            &state.executable_config,
-            executable.to_string_lossy().as_bytes(),
-        );
-        inner.codex_exe = Some(executable);
-        drop(inner);
-        let _ = app.emit("personal-changed", ());
-    }
-}
-
-#[tauri::command]
-async fn discover_codex(state: State<'_, AppState>) -> Result<Value, String> {
-    {
-        state.guard()?.vault()?;
-    }
-    let executable = codex::discover_executable()
-        .await
-        .ok_or("未找到 Codex CLI。请安装 Codex CLI，或选择已有的 codex.exe。")?;
-    let mut inner = state.guard()?;
-    inner.vault()?.activity();
-    vault::write_atomic(
-        &state.executable_config,
-        executable.to_string_lossy().as_bytes(),
-    )?;
-    inner.codex_exe = Some(executable);
-    Ok(state.view(&inner))
-}
-
-#[tauri::command]
-async fn choose_codex(app: AppHandle) -> Result<Option<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        state.guard()?.vault()?;
-        let selected = selected_path(
-            app.dialog()
-                .file()
-                .add_filter("Codex CLI", &["exe"])
-                .set_title("选择 Codex CLI 程序")
-                .blocking_pick_file(),
-        )?;
-        let Some(path) = selected else {
-            return Ok(None);
-        };
-        if !path.is_absolute()
-            || !path.is_file()
-            || !path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("codex.exe"))
-        {
-            return Err("请选择可信来源的 codex.exe。".into());
-        }
-        let mut inner = state.guard()?;
-        inner.vault()?.activity();
-        vault::write_atomic(&state.executable_config, path.to_string_lossy().as_bytes())
-            .map_err(|_| "无法保存 CLI 路径。")?;
-        inner.codex_exe = Some(path);
-        Ok(Some(state.view(&inner)))
-    })
-    .await
-    .map_err(|_| "无法选择 Codex 程序。")?
-}
-
 #[tauri::command]
 async fn export_backup(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1433,11 +1134,6 @@ async fn restore_backup(
 }
 
 #[tauri::command]
-fn codex_login_stage(state: State<AppState>, attempt: Uuid) -> Option<login::Stage> {
-    state.pending_login(attempt).map(|current| current.stage())
-}
-
-#[tauri::command]
 fn cancel_codex_login(state: State<AppState>, attempt: Uuid) -> bool {
     state
         .pending_login(attempt)
@@ -1456,454 +1152,6 @@ fn copy_codex_login_url(app: AppHandle, attempt: Uuid) -> Result<(), String> {
     copy_and_clear(app.clone(), &url)
 }
 
-#[tauri::command]
-async fn connect_codex(
-    state: State<'_, AppState>,
-    id: Uuid,
-    attempt: Uuid,
-    private_window: bool,
-    automatic: Option<bool>,
-) -> Result<Value, String> {
-    let automatic = automatic.unwrap_or(false);
-    // Automatic credential filling always uses a fresh private window; the
-    // checkbox only applies to manual authorization.
-    let private_window = private_window || automatic;
-    let _job = state.codex_jobs.start(CodexJob::Connect(id))?;
-    let pending = Arc::new(login::Attempt::new());
-    let _registration;
-    let (exe, expected_email, generation, old_profile, browser, proxy) = {
-        let mut inner = state.guard()?;
-        inner.expire();
-        let exe = inner
-            .codex_exe
-            .clone()
-            .filter(|path| path.is_file())
-            .ok_or("请先在设置中选择 Codex CLI。")?;
-        let generation = inner.generation;
-        let vault = inner.vault()?;
-        vault.activity();
-        let row = get_account(&vault.book.accounts, id)?;
-        row.require_stable_link()?;
-        if let Some(link) = &row.link {
-            disconnect::ensure_exclusive(&vault.book.accounts, id, link.profile)?;
-        }
-        if row.is_manually_unavailable() {
-            return Err(cli_block_reason(row.info.availability).into());
-        }
-        if automatic && row.password.is_empty() {
-            return Err("请先保存目标账号的登录密码。".into());
-        }
-        _registration = state.register_login(attempt, id, Arc::clone(&pending))?;
-        (
-            exe,
-            row.info.email.clone(),
-            generation,
-            row.link.as_ref().map(|link| link.profile),
-            vault.book.settings.browser.clone(),
-            vault.book.settings.codex_proxy,
-        )
-    };
-    let profile = Uuid::new_v4();
-    let app_state = state.inner();
-    let email = expected_email.as_str();
-    let browser = browser.as_str();
-    let authorized = codex::authorize(
-        &exe,
-        proxy,
-        &state.profile(profile),
-        &expected_email,
-        &pending,
-        |url| browser::open_authorization(browser, url, private_window),
-        automatic.then_some(move |url: Zeroizing<String>| async move {
-            // If autofill stops, the same OAuth attempt stays available for manual completion.
-            let _ = desktop_switch::fill_browser_login(
-                app_state,
-                desktop_switch::LoginSource::Local(id),
-                email,
-                generation,
-                browser,
-                desktop_switch::LoginTarget::Managed(url.as_str()),
-            )
-            .await;
-        }),
-    )
-    .await;
-    let result = (|| -> Result<(), login::Error> {
-        let observation = authorized?;
-        let mut inner = state.guard()?;
-        inner.expire();
-        if generation != inner.generation {
-            return Err(LOCKED.into());
-        }
-        let vault = inner.vault()?;
-        let mut book = vault.book.clone();
-        ownership::reconcile_login(&mut book.accounts, id, &observation, true)?;
-        let row = get_account_mut(&mut book.accounts, id)?;
-        if row.is_manually_unavailable() {
-            return Err(cli_block_reason(row.info.availability).into());
-        }
-        if !row.info.email.eq_ignore_ascii_case(&expected_email) {
-            return Err("授权期间账号邮箱发生变化，请重新连接。".into());
-        }
-        if (row.link.is_some() || row.desktop.is_some())
-            && (!matches!(observation.state, ConnectionState::Connected)
-                || observation.identity_unverified)
-        {
-            return Err(
-                "新授权尚未完成身份和额度核验，已保留原连接。请核对工作区和网络后再试。".into(),
-            );
-        }
-        if !pending.begin_commit() {
-            return Err(login::Error::Cancelled);
-        }
-        ownership::pin(row, &observation);
-        row.info.remember_cli_plan(&observation);
-        row.info.review_confirmed = false;
-        row.info.tracked_quota = row.tracked_quota();
-        row.desktop = None;
-        row.link = Some(Link {
-            profile,
-            pending_disconnect: None,
-            email: expected_email.clone(),
-            quota_history: quota::sample(&observation).into_iter().collect(),
-            observation,
-            usage: None,
-        });
-        row.info.tracked_quota = row.tracked_quota();
-        book.log_change(vault, &state.path, id, &[Kind::Login], now());
-        vault.commit(&state.path, book)?;
-        vault.activity();
-        Ok(())
-    })();
-    let response = match result {
-        Ok(()) => {
-            let warning = match old_profile {
-                Some(previous) if !release_profile(&state, Some(&exe), previous, proxy).await => {
-                    Some("新连接已建立，但旧的本地授权清理失败。")
-                }
-                _ => None,
-            };
-            Ok((false, warning))
-        }
-        Err(error) => {
-            let cancelled = matches!(error, login::Error::Cancelled)
-                || pending.stage() == login::Stage::Cancelling;
-            // Invalidate the browser link immediately and keep cleanup limited to the new profile.
-            if !cancelled {
-                pending.finishing();
-            }
-            let cleanup = tokio::time::timeout(
-                Duration::from_secs(5),
-                release_profile(&state, Some(&exe), profile, proxy),
-            )
-            .await
-            .unwrap_or(false);
-            if cancelled {
-                Ok((
-                    true,
-                    (!cleanup).then_some("已取消登录，临时授权清理未完成。"),
-                ))
-            } else if let login::Error::Failed(message) = error {
-                Err(message)
-            } else {
-                unreachable!()
-            }
-        }
-    };
-    let (cancelled, warning) = response?;
-    let inner = state.guard()?;
-    Ok(json!({ "snapshot": state.view(&inner), "warning": warning, "cancelled": cancelled }))
-}
-
-#[tauri::command]
-async fn refresh_accounts(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    ids: Option<Vec<Uuid>>,
-    automatic: Option<bool>,
-) -> Result<Value, String> {
-    let automatic = automatic.unwrap_or(false);
-    let _batch = state.codex_jobs.start(CodexJob::RefreshBatch)?;
-    let single = !automatic && ids.as_ref().is_some_and(|ids| ids.len() == 1);
-    let include_archived = !automatic && ids.is_some();
-    let (exe, connections, generation, proxy) = {
-        let mut inner = state.guard()?;
-        inner.expire();
-        let exe = inner.codex_exe.clone();
-        let generation = inner.generation;
-        let active = inner
-            .verified_desktop
-            .as_ref()
-            .and_then(|v| v.account(generation));
-        let vault = inner.vault()?;
-        if automatic && device_book::configured(vault, &state.path) {
-            return Ok(state.view(&inner));
-        }
-        let requested = ids.map(|ids| ids.into_iter().collect::<std::collections::HashSet<_>>());
-        let time = now();
-        let connections = vault
-            .book
-            .accounts
-            .iter()
-            .filter(|row| include_archived || row.archived_at.is_none())
-            .filter(|row| !automatic || vault.book.settings.refresh_selected(row.info.id))
-            .filter(|row| !row.is_manually_unavailable())
-            .filter_map(|row| {
-                let link = row.link.as_ref()?;
-                // An old-email CLI cannot verify the new address. Rechecking it
-                // would turn a verified desktop rebind into IdentityMismatch.
-                if !link.email.eq_ignore_ascii_case(&row.info.email)
-                    && row
-                        .desktop_over_stale_cli(
-                            active == Some(row.info.id),
-                            quick_switch::has_saved(&state, row.info.id)
-                                || quick_switch::has_instance(&state, row.info.id),
-                        )
-                        .is_some()
-                {
-                    return None;
-                }
-                if link.pending_disconnect.is_some() {
-                    return None;
-                }
-                if requested
-                    .as_ref()
-                    .is_some_and(|ids| !ids.contains(&row.info.id))
-                {
-                    return None;
-                }
-                if !codex::refresh_allowed(
-                    &link.observation,
-                    automatic,
-                    time,
-                    vault.book.settings.auto_refresh_minutes,
-                ) {
-                    return None;
-                }
-                Some((row.info.id, row.info.email.clone(), link.clone()))
-            })
-            .collect::<Vec<_>>();
-        if connections.is_empty() {
-            return Ok(state.view(&inner));
-        }
-        let exe = exe
-            .filter(|path| path.is_file())
-            .ok_or("请先在设置中选择 Codex CLI。")?;
-        (
-            exe,
-            connections,
-            generation,
-            vault.book.settings.codex_proxy,
-        )
-    };
-    let mut connections = connections.into_iter();
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut results = HashMap::new();
-    let mut checked = Vec::new();
-    let mut skipped_busy = 0;
-    loop {
-        // Each CLI also opens several connections for workspace and model discovery.
-        while tasks.len() < 3 {
-            let Some((id, email, link)) = connections.next() else {
-                break;
-            };
-            // Queued rows are not in use yet. Reserve before checking the live
-            // link so a deletion cannot race between validation and spawn.
-            let job = match state.codex_jobs.start(CodexJob::Refresh(id)) {
-                Ok(job) => job,
-                Err(reason) if single => return Err(reason.into()),
-                Err(_) => {
-                    skipped_busy += 1;
-                    continue;
-                }
-            };
-            // Do not launch an excluded or changed profile from an older queue.
-            {
-                let mut inner = state.guard()?;
-                inner.expire();
-                if inner.generation != generation {
-                    return Err(LOCKED.into());
-                }
-                let book = &inner.vault()?.book;
-                let settings = &book.settings;
-                if settings.codex_proxy != proxy
-                    || (automatic
-                        && (!settings.refresh_selected(id)
-                            || !codex::refresh_allowed(
-                                &link.observation,
-                                true,
-                                now(),
-                                settings.auto_refresh_minutes,
-                            )))
-                {
-                    continue;
-                }
-                if !book.accounts.iter().any(|row| {
-                    row.info.id == id
-                        && (include_archived || row.archived_at.is_none())
-                        && !row.is_manually_unavailable()
-                        && row.info.email.eq_ignore_ascii_case(&email)
-                        && row.pending_disconnect().is_none()
-                        && row
-                            .link
-                            .as_ref()
-                            .is_some_and(|current| current.profile == link.profile)
-                }) {
-                    continue;
-                }
-            }
-            let exe = exe.clone();
-            let profile_home = state.profile(link.profile);
-            let app = app.clone();
-            tasks.spawn(async move {
-                let mut observation = codex::check(
-                    &exe,
-                    proxy,
-                    &profile_home,
-                    &link.email,
-                    &link.observation,
-                    Some(&email),
-                )
-                .await;
-                if let Some(extra) = quick_switch::supplement_skydive(
-                    &app.state::<AppState>(),
-                    id,
-                    generation,
-                    proxy,
-                    &observation,
-                )
-                .await
-                {
-                    if let Some(quota) = &mut observation.quota {
-                        quota.skydive = Some(extra);
-                    }
-                }
-                (id, email, link.profile, observation, job)
-            });
-        }
-        let Some(result) = tasks.join_next().await else {
-            break;
-        };
-        let (id, email, profile, observation, _job) = result.map_err(|_| "Codex 检查进程中断。")?;
-        checked.push((id, profile));
-        let rejected = matches!(observation.state, ConnectionState::Reauth);
-        let mut inner = state.guard()?;
-        inner.expire();
-        if inner.generation != generation {
-            return Err(LOCKED.into());
-        }
-        // A later lock discards the rest of this batch. Persist a confirmed
-        // rejection now, while the original vault session is still valid.
-        if rejected {
-            // Keep other successes in one batch so a rejection cannot split
-            // simultaneous observations of a duplicate, previously unknown ID.
-            commit_refresh_results(
-                &state,
-                inner.vault()?,
-                HashMap::from([(id, (email, profile, observation))]),
-            )?;
-        } else {
-            results.insert(id, (email, profile, observation));
-        }
-    }
-    let mut inner = state.guard()?;
-    inner.expire();
-    if inner.generation != generation {
-        return Err(LOCKED.into());
-    }
-    commit_refresh_results(&state, inner.vault()?, results)?;
-    // Return the exact managed profiles that completed a check. A full snapshot
-    // also contains paused, desktop-only and unrequested records.
-    let mut snapshot = state.view(&inner);
-    snapshot["checkedProfiles"] = json!(checked);
-    snapshot["skippedBusy"] = json!(skipped_busy);
-    Ok(snapshot)
-}
-
-fn commit_refresh_results(
-    state: &AppState,
-    vault: &mut Vault,
-    mut results: HashMap<Uuid, (String, Uuid, model::Observation)>,
-) -> Result<(), String> {
-    if !results.is_empty() {
-        let mut book = vault.book.clone();
-        let mut counts = HashMap::<String, usize>::new();
-        // A finished profile may have been removed or replaced while other
-        // checks ran. It must not count as a duplicate of a still-live row.
-        for row in &book.accounts {
-            let Some((email, profile, observation)) = results.get(&row.info.id) else {
-                continue;
-            };
-            if row.is_manually_unavailable()
-                || !row.info.email.eq_ignore_ascii_case(email)
-                || row.link.as_ref().is_none_or(|link| {
-                    link.profile != *profile || link.pending_disconnect.is_some()
-                })
-            {
-                results.remove(&row.info.id);
-                continue;
-            }
-            if matches!(observation.state, ConnectionState::Connected) {
-                if let Some(user) = &observation.user_id {
-                    *counts.entry(user.clone()).or_default() += 1;
-                }
-            }
-        }
-        for row in &mut book.accounts {
-            let Some((_, _, observation)) = results.remove(&row.info.id) else {
-                continue;
-            };
-            if matches!(observation.state, ConnectionState::Connected) {
-                let user = observation.user_id.as_deref();
-                let validation = if user.is_some_and(|id| counts.get(id).copied().unwrap_or(0) > 1)
-                {
-                    Err(ownership::DUPLICATE)
-                } else {
-                    ownership::validate(
-                        &vault.book.accounts,
-                        row.info.id,
-                        user,
-                        observation.workspace_id.as_deref(),
-                    )
-                };
-                if let Err(reason) = validation {
-                    let old = &mut row.link.as_mut().unwrap().observation;
-                    old.checked_at = observation.checked_at;
-                    old.detail = Some(reason.into());
-                    old.state = ConnectionState::IdentityMismatch;
-                    continue;
-                }
-                ownership::pin(row, &observation);
-                row.info.remember_cli_plan(&observation);
-                row.track_observation(&observation);
-            }
-            if let Some(link) = row.link.as_mut() {
-                if let Some(sample) = quota::sample(&observation) {
-                    if link
-                        .quota_history
-                        .last()
-                        .is_none_or(|last| sample.0.saturating_sub(last.0) >= 1800)
-                    {
-                        link.quota_history.push(sample);
-                    }
-                }
-                let cutoff = now().saturating_sub(7 * 86_400);
-                link.quota_history.retain(|sample| sample.0 >= cutoff);
-                if matches!(observation.state, ConnectionState::Reauth)
-                    && !matches!(link.observation.state, ConnectionState::Reauth)
-                {
-                    row.info.review_confirmed = false;
-                }
-                link.observation = observation;
-            }
-        }
-        vault.commit(&state.path, book)?;
-    }
-    Ok(())
-}
-
-// Tauri treats a failed setup hook as a panic. Resolve the single-instance
-// handoff before run() creates a WebView or starts any background tasks.
 fn prepare_desktop(app: &tauri::App) -> Result<bool, String> {
     let mut args = std::env::args_os();
     let directory = match args.nth(1) {
@@ -1920,6 +1168,7 @@ fn prepare_desktop(app: &tauri::App) -> Result<bool, String> {
             Ok(state) => {
                 app.manage(state);
                 app.manage(window_behavior::ClosePreference::load(&directory));
+                app.manage(updater::RunningBuild::capture());
                 return Ok(true);
             }
             Err(e) if e == ALREADY_OPEN => {
@@ -1949,7 +1198,6 @@ fn main() {
                 window_behavior::register_main(app.handle(), directory);
             }
             tauri::async_runtime::spawn(disconnect::drain_blocked(app.handle().clone()));
-            tauri::async_runtime::spawn(recover_codex(app.handle().clone()));
             app.manage(compact_window::CompactWindow::default());
             let price_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -2000,7 +1248,6 @@ fn main() {
             snapshot,
             health::read_history,
             health::label_history,
-            local_codex_identity,
             desktop_monitor::monitor_desktop,
             unlock,
             unlock_device,
@@ -2051,12 +1298,8 @@ fn main() {
             credential_window::read_pinned_credential,
             credential_window::copy_pinned_credential,
             credential_window::close_pinned_credential,
-            choose_codex,
-            discover_codex,
             export_backup,
             restore_backup,
-            connect_codex,
-            codex_login_stage,
             cancel_codex_login,
             copy_codex_login_url,
             usage_commands::add_usage_source,
@@ -2068,13 +1311,13 @@ fn main() {
             radar::read_radar,
             radar::sync_radar,
             radar::open_radar_source,
+            updater::running_build,
             updater::check_update,
             updater::install_update,
             updater::open_update_page,
             usage_commands::local_usage,
             usage_commands::account_usage_totals,
             disconnect::disconnect_codex,
-            refresh_accounts,
             device_book::device_action
         ]))
         .build(tauri::generate_context!());

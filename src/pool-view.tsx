@@ -189,7 +189,7 @@ export function PoolView({accounts, now, refreshing, refreshDisabled, onRefresh,
             </section>;
           })}
         </section>
-        {!data.count && <p className="pool-footnote">{accounts.length ? '暂无参与额度统计的账号。' : '添加账号并连接 Codex 后即可查看额度。'}</p>}
+        {!data.count && <p className="pool-footnote">{accounts.length ? '暂无参与额度统计的账号。' : '添加账号并完成授权后即可查看额度。'}</p>}
         <p className="pool-footnote">{dual&&<>Plus / Team 按 1% 周额度可支撑 {shortPerWeeklyPercent}% 五小时额度折算，且不超过五小时余量。</>}其他套餐仅统计周窗。
           {hasEstimates && !selected && ' 五小时窗到期后暂按 100% 估算，周窗沿用上次核验余量。估算不计入已核验账号数。'}
           {globalPreview ? ' 预览假设全员重置按预告发生，届时未到期的已核验额度窗恢复至 100%，期间没有新增消耗。'

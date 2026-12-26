@@ -1,11 +1,7 @@
 use crate::{get_account, AppState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 use tauri::{State, WebviewWindow};
 use uuid::Uuid;
 
@@ -16,7 +12,6 @@ pub(crate) use runtime::Runtime;
 const DEFAULT_MODEL: &str = "gpt-6.3-astra";
 const DEFAULT_EFFORT: &str = "low";
 const TEST_TIMEOUT: Duration = Duration::from_secs(270);
-const SAMPLE_TIMEOUT_SECONDS: &str = "240";
 
 pub struct FingerprintJob {
     id: Uuid,
@@ -86,78 +81,6 @@ pub struct FingerprintRecord {
 pub struct FingerprintSaveResult {
     pub fingerprint: FingerprintRecord,
     pub fingerprint_history: Vec<FingerprintRecord>,
-}
-
-struct ProfileConfigGuard {
-    path: PathBuf,
-    original: Option<Vec<u8>>,
-    written: Option<String>,
-}
-
-impl ProfileConfigGuard {
-    fn apply(home: &Path, system_proxy: bool) -> Result<Self, String> {
-        let path = home.join("config.toml");
-        let original = match std::fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return Err("无法读取 Codex profile 配置。".into()),
-        };
-        let invalid = || "无法解析 Codex profile 配置。".to_string();
-        let raw_bytes = original.as_deref().unwrap_or_default();
-        let stripped = raw_bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw_bytes);
-        let text = std::str::from_utf8(stripped).map_err(|_| invalid())?;
-        let mut config: toml::Table = toml::from_str(text).map_err(|_| invalid())?;
-        let mut changed = false;
-        if !config.contains_key("cli_auth_credentials_store") {
-            config.insert("cli_auth_credentials_store".into(), "keyring".into());
-            changed = true;
-        }
-        if system_proxy {
-            let features = config
-                .entry("features")
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                .as_table_mut()
-                .ok_or_else(invalid)?;
-            if !features.contains_key("respect_system_proxy") {
-                features.insert("respect_system_proxy".into(), true.into());
-                changed = true;
-            }
-        }
-        if !changed {
-            return Ok(Self {
-                path,
-                original,
-                written: None,
-            });
-        }
-        let content = toml::to_string(&config).map_err(|_| invalid())?;
-        std::fs::write(&path, &content).map_err(|_| "无法准备 Codex profile 配置。".to_string())?;
-        Ok(Self {
-            path,
-            original,
-            written: Some(content),
-        })
-    }
-}
-
-impl Drop for ProfileConfigGuard {
-    fn drop(&mut self) {
-        let Some(written) = self.written.as_ref() else {
-            return;
-        };
-        // Preserve edits made by another process while the test was running.
-        if std::fs::read(&self.path).as_deref().ok() != Some(written.as_bytes()) {
-            return;
-        }
-        match &self.original {
-            Some(bytes) => {
-                let _ = std::fs::write(&self.path, bytes);
-            }
-            None => {
-                let _ = std::fs::remove_file(&self.path);
-            }
-        }
-    }
 }
 
 fn validate_token(value: &str, label: &str) -> Result<String, String> {
@@ -385,31 +308,164 @@ fn failure_from_json(
     failure_record(model, effort, status, &reason)
 }
 
-fn sample_command(
+const ENDPOINT: &str = "https://chatgpt.com/backend-api/codex/responses";
+const INCOMPLETE: &str = "指纹响应不完整。";
+fn final_text(item: &Value) -> Option<String> {
+    if item["type"] != "message" || item["role"] != "assistant" || item["phase"] == "commentary" {
+        return None;
+    }
+    let text = item["content"]
+        .as_array()?
+        .iter()
+        .filter(|v| v["type"] == "output_text")
+        .filter_map(|v| v["text"].as_str())
+        .collect::<String>();
+    (!text.is_empty()).then_some(text)
+}
+
+fn parse_stream(bytes: &[u8]) -> Result<String, &'static str> {
+    let mut message = None;
+    let mut delta = String::new();
+    for line in std::str::from_utf8(bytes)
+        .map_err(|_| INCOMPLETE)?
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+    {
+        if line.trim() == "[DONE]" {
+            continue;
+        }
+        let event: Value = serde_json::from_str(line).map_err(|_| INCOMPLETE)?;
+        match event["type"].as_str() {
+            Some("response.output_text.delta") => {
+                delta.push_str(event["delta"].as_str().ok_or(INCOMPLETE)?)
+            }
+            Some("response.output_item.done") => {
+                if let Some(text) = final_text(&event["item"]) {
+                    message = Some(text);
+                }
+            }
+            Some("response.completed") => {
+                if event["response"]["status"]
+                    .as_str()
+                    .is_some_and(|s| s != "completed")
+                {
+                    return Err(INCOMPLETE);
+                }
+                let output = event["response"]["output"]
+                    .as_array()
+                    .and_then(|items| items.iter().rev().find_map(final_text));
+                return output
+                    .or(message)
+                    .or_else(|| (!delta.is_empty()).then_some(delta))
+                    .ok_or(INCOMPLETE);
+            }
+            Some("response.failed" | "response.incomplete" | "error") => return Err(INCOMPLETE),
+            _ => {}
+        }
+    }
+    Err(INCOMPLETE)
+}
+
+#[derive(Deserialize)]
+struct Access {
+    access_token: zeroize::Zeroizing<String>,
+    account_id: String,
+}
+#[derive(Deserialize)]
+struct Credential {
+    tokens: Access,
+}
+
+struct Probe<'a> {
+    client: reqwest::Client,
+    access: Access,
+    model: &'a str,
+    effort: &'a str,
+    #[cfg(test)]
+    endpoint: &'a str,
+}
+impl Probe<'_> {
+    async fn response(&self, prompt: &str) -> Result<String, &'static str> {
+        let body = serde_json::json!({"model":self.model,"reasoning":{"effort":self.effort},
+            "instructions":"Follow the requested numeric output format exactly.",
+            "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}],
+            "tools":[],"store":false,"stream":true});
+        #[cfg(not(test))]
+        let endpoint = ENDPOINT;
+        #[cfg(test)]
+        let endpoint = self.endpoint;
+        let mut response = self
+            .client
+            .post(endpoint)
+            .bearer_auth(self.access.access_token.as_str())
+            .header("ChatGPT-Account-Id", &self.access.account_id)
+            .header("Accept", "text/event-stream")
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    "指纹请求超时。"
+                } else {
+                    "无法连接指纹服务。"
+                }
+            })?;
+        match response.status().as_u16() {
+            200 => {}
+            401 => return Err("401 Unauthorized"),
+            403 => return Err("此账号无权访问所选模型。"),
+            429 | 503 => return Err("请求受限或服务满载，请稍后重试。"),
+            400 | 404 => return Err("请核对模型名称及推理强度。"),
+            _ => return Err("指纹请求失败，请稍后重试。"),
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| INCOMPLETE)? {
+            if bytes.len() + chunk.len() > 1024 * 1024 {
+                return Err(INCOMPLETE);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        parse_stream(&bytes)
+    }
+    async fn sample(&self, prompt: String) -> Value {
+        match self.response(&prompt).await {
+            Ok(text) => serde_json::json!({"text":text}),
+            Err(error) => serde_json::json!({"text":"","error":error}),
+        }
+    }
+}
+async fn detect(
     runtime: &Runtime,
-    executable: &Path,
-    home: &Path,
     proxy: crate::codex_proxy::Mode,
+    raw: &[u8],
     model: &str,
     effort: &str,
-) -> Result<tokio::process::Command, String> {
-    let mut command = runtime.command(home, proxy)?;
-    command
-        .args(["--codex-cli", "--codex-cli-path"])
-        .arg(executable)
-        .args([
-            "-m",
-            model,
-            "-e",
-            effort,
-            "--timeout",
-            SAMPLE_TIMEOUT_SECONDS,
-            "--retries",
-            "0",
-            "--json",
-            "--no-update-check",
-        ]);
-    Ok(command)
+    #[cfg(test)] endpoint: &str,
+) -> Result<std::process::Output, String> {
+    let access = serde_json::from_slice::<Credential>(raw)
+        .map_err(|_| "无法读取测试授权。")?
+        .tokens;
+    let client = proxy
+        .quota_client(reqwest::Client::builder())?
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(240))
+        .build()
+        .map_err(|_| "无法创建指纹请求。")?;
+    let probe = Probe {
+        client,
+        access,
+        model,
+        effort,
+        #[cfg(test)]
+        endpoint,
+    };
+    runtime
+        .score(model, effort, |[a, b, c]| async move {
+            let (a, b, c) = tokio::join!(probe.sample(a), probe.sample(b), probe.sample(c));
+            vec![a, b, c]
+        })
+        .await
 }
 
 fn evaluate_output(output: &std::process::Output, model: &str, effort: &str) -> FingerprintRecord {
@@ -429,7 +485,7 @@ fn save_record(
     state: &State<'_, AppState>,
     id: Uuid,
     generation: u64,
-    profile: Option<Uuid>,
+    version: &str,
     email: &str,
     record: &FingerprintRecord,
 ) -> Result<Vec<FingerprintRecord>, String> {
@@ -441,8 +497,10 @@ fn save_record(
     crate::device_book::guard_desktop(vault, &state.path, id)?;
     let mut book = vault.book.clone();
     let row = crate::get_account_mut(&mut book.accounts, id)?;
+    if vault.probe_version(row)? != version {
+        return Err("账号已更改，未保存本次指纹。".into());
+    }
     if !row.info.email.eq_ignore_ascii_case(email)
-        || row.link.as_ref().map(|link| link.profile) != profile
         || row.is_manually_unavailable()
         || row.archived_at.is_some()
     {
@@ -521,14 +579,9 @@ pub async fn run_fingerprint_test(
         account: id,
         id: job_id,
     };
-    let (executable, profile, email, proxy, version) = {
+    let (email, proxy, version) = {
         let mut inner = state.guard()?;
         inner.expire();
-        let executable = inner
-            .codex_exe
-            .clone()
-            .filter(|path| path.is_file())
-            .ok_or("请先在设置中选择可用的 Codex CLI。")?;
         if generation != inner.generation {
             return Err(crate::LOCKED.into());
         }
@@ -536,89 +589,58 @@ pub async fn run_fingerprint_test(
         vault.activity();
         let row = get_account(&vault.book.accounts, id)?;
         row.require_stable_link()?;
-        if let Some(link) = &row.link {
-            crate::disconnect::ensure_exclusive(&vault.book.accounts, id, link.profile)?;
-        }
         if row.archived_at.is_some() || row.is_manually_unavailable() {
             return Err("账号已归档、冻结或停用，无法运行指纹测试。".into());
         }
         crate::device_book::guard_desktop(vault, &state.path, id)?;
         (
-            executable,
-            row.link.as_ref().map(|link| link.profile),
             row.info.email.clone(),
             vault.book.settings.codex_proxy,
-            vault.edit_version(row)?,
+            vault.probe_version(row)?,
         )
     };
     let cancelled = async {
         let _ = cancel.wait_for(|value| *value).await;
     };
     tokio::pin!(cancelled);
-    if let Some(profile) = profile {
-        if !state.profile(profile).is_dir() {
-            return Err("此账号的 Codex profile 不存在，请重新连接后再试。".into());
-        }
-    } else if !crate::quick_switch::has_saved(&state, id)
-        && !crate::quick_switch::has_instance(&state, id)
-        && state
-            .guard()?
-            .verified_desktop
-            .as_ref()
-            .and_then(|v| v.account(generation))
-            != Some(id)
-    {
-        return Err("请先授权 Codex，或核验本机当前登录。".into());
-    }
+    let auth = || crate::quick_switch::fingerprint_auth(&state, id, generation, &version);
+    let raw = auth()?;
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+    let _slot = tokio::select! {
+        biased;
+        _=&mut cancelled=>return Ok(None),
+        permit=SLOTS.acquire()=>permit.map_err(|_|"测试队列已关闭。")?,
+    };
     let runtime = tokio::select! {
         biased;
         _ = &mut cancelled => return Ok(None),
         runtime = state.fingerprint_runtime.get_or_try_init(|| Runtime::install(proxy)) => runtime?,
     };
-    {
-        let mut inner = state.guard()?;
-        inner.expire();
-        if generation != inner.generation {
-            return Err(crate::LOCKED.into());
-        }
-        let row = get_account(&inner.vault()?.book.accounts, id)?;
-        if !row.info.email.eq_ignore_ascii_case(&email)
-            || row.link.as_ref().map(|link| link.profile) != profile
-            || row.is_manually_unavailable()
-            || row.archived_at.is_some()
-        {
-            return Err("账号或 Codex 连接已变化，未启动指纹测试。".into());
-        }
-        row.require_stable_link()?;
+    if auth()? != raw {
+        return Err("授权已更改，已停止测试。".into());
     }
-    let managed;
-    let temporary;
-    let home = match profile {
-        Some(profile) => {
-            managed = state.profile(profile);
-            managed.as_path()
-        }
-        None => {
-            temporary = tokio::select! {
-                biased;
-                _ = &mut cancelled => return Ok(None),
-                result = crate::quick_switch::fingerprint_home(&state,id,generation,version) => result?,
-            };
-            temporary.path()
-        }
-    };
-    let _config = ProfileConfigGuard::apply(home, proxy.uses_system_proxy())?;
-    let command = sample_command(runtime, &executable, home, proxy, &model, &effort)?;
+    let detection = detect(
+        runtime,
+        proxy,
+        &raw,
+        &model,
+        &effort,
+        #[cfg(test)]
+        ENDPOINT,
+    );
     let record = tokio::select! {
         biased;
         _ = &mut cancelled => return Ok(None),
-        result = tokio::time::timeout(TEST_TIMEOUT, runtime::run(command)) => match result {
+        result = tokio::time::timeout(TEST_TIMEOUT, detection) => match result {
             Err(_) => failure_record(&model, &effort, "overloaded", "疑似满载：未在等待期限内收到完整回复。"),
-            Ok(Err(_)) => return Err("无法启动隔离的 Dubias CLI，请检查 Node.js 安装。".into()),
+            Ok(Err(reason)) => return Err(reason),
             Ok(Ok(output)) => evaluate_output(&output,&model,&effort),
         }
     };
-    let fingerprint_history = save_record(&state, id, generation, profile, &email, &record)?;
+    if auth()? != raw {
+        return Err("授权已更改，已丢弃测试结果。".into());
+    }
+    let fingerprint_history = save_record(&state, id, generation, &version, &email, &record)?;
     Ok(Some(FingerprintSaveResult {
         fingerprint: record,
         fingerprint_history,
@@ -644,88 +666,14 @@ mod tests {
     }
 
     #[test]
-    fn temporary_profile_config_restores_bom() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        let original = "\u{feff}model = \"example\"\n";
-        std::fs::write(&path, original).unwrap();
-        {
-            let _guard = ProfileConfigGuard::apply(dir.path(), false).unwrap();
-            assert!(std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("model = \"example\""));
-        }
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    fn incomplete_streams_are_never_scored() {
+        let partial = br#"data: {"type":"response.output_text.delta","delta":"1,2,3"}
+"#;
+        assert!(parse_stream(partial).is_err());
+        let mut completed = partial.to_vec();
+        completed.extend_from_slice(br#"data: {"type":"response.completed"}"#);
+        assert_eq!(parse_stream(&completed).unwrap(), "1,2,3");
     }
-
-    #[test]
-    fn temporary_profile_config_keeps_existing_settings() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "model = \"example\"\n").unwrap();
-        {
-            let _guard = ProfileConfigGuard::apply(dir.path(), false).unwrap();
-            let content = std::fs::read_to_string(&path).unwrap();
-            assert!(content.starts_with("cli_auth_credentials_store = \"keyring\"\n"));
-            assert!(content.contains("model = \"example\""));
-        }
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "model = \"example\"\n"
-        );
-        std::fs::remove_file(&path).unwrap();
-        {
-            let _guard = ProfileConfigGuard::apply(dir.path(), false).unwrap();
-            assert!(path.is_file());
-        }
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn proxy_feature_is_temporary_and_respects_explicit_preferences() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        for store in ["file", "keyring"] {
-            for (system, setting, expected) in [
-                (true, "", Some(true)),
-                (false, "", None),
-                (true, "respect_system_proxy=false", Some(false)),
-            ] {
-                let original = format!("cli_auth_credentials_store='{store}'\r\n[features] # keep\r\nother=true\r\n{setting}");
-                std::fs::write(&path, &original).unwrap();
-                {
-                    let _guard = ProfileConfigGuard::apply(dir.path(), system).unwrap();
-                    let config: toml::Table =
-                        toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-                    assert_eq!(config["cli_auth_credentials_store"].as_str(), Some(store));
-                    assert_eq!(config["features"]["other"].as_bool(), Some(true));
-                    assert_eq!(
-                        config["features"]
-                            .get("respect_system_proxy")
-                            .and_then(toml::Value::as_bool),
-                        expected
-                    );
-                }
-                assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-            }
-        }
-    }
-
-    #[test]
-    fn guard_keeps_external_edits_even_if_the_profile_started_empty() {
-        for original in [None, Some("model='before'")] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("config.toml");
-            if let Some(text) = original {
-                std::fs::write(&path, text).unwrap();
-            }
-            let guard = ProfileConfigGuard::apply(dir.path(), true).unwrap();
-            std::fs::write(&path, "model='after'").unwrap();
-            drop(guard);
-            assert_eq!(std::fs::read_to_string(path).unwrap(), "model='after'");
-        }
-    }
-
     #[test]
     fn fingerprint_job_cancel_notifies_receiver() {
         let (job, receiver) = FingerprintJob::new();

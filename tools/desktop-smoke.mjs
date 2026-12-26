@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 
-const [mode, dataDir, endpoint, output, appPid, clipboardMode] = process.argv.slice(2);
+const [mode, dataDir, endpoint, output, appPid, clipboardMode, expectedBuild] = process.argv.slice(2);
 const skipClipboard = clipboardMode === 'skip-clipboard';
 if (skipClipboard) console.log('SKIP: real system clipboard reads and writes');
 const data = resolve(dataDir);
@@ -176,6 +176,14 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
         link.quotaHistory = [[now - 3600,12,now + 8100,33,now + 3 * 86400],
           [now - 1800,22,now + 8100,43,now + 3 * 86400]];
       }
+      // These views used to get their initial data from the removed CLI polling job.
+      if (endpoint === 'Cluster' || (endpoint === 'Compact' && index === 0)) {
+        const windows = [{durationMinutes:300,usedPercent:settings.short,resetsAt:now+(settings.resetMinutes??135)*60},
+          {durationMinutes:10080,usedPercent:settings.week,resetsAt:now+Math.round((settings.weekDays??3)*86400)}];
+        Object.assign(link.observation,{state:'connected',plan:settings.plan,userId:'user_fixture_'+index,
+          checkedAt:now,lastSuccessAt:now,onlineVerifiedAt:now,detail:null,
+          quota:{windows,status:settings.reached?'limitReached':'available',resetCards:settings.cards}});
+      }
       if (mode === 'pool-fixture' && index < 3) {
         const shortReset = now + settings.resetMinutes * 60;
         const weekReset = now + Math.round(settings.weekDays * 86400);
@@ -255,9 +263,24 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     {id:randomUUID(),accountId:null,folder:mixed}
   ];
   if (mode === 'store-fixture') for (const account of accounts) account.link = null;
-  if (endpoint === 'Fingerprint') {
+  if (mode==='team-fixture' || endpoint==='Cluster') {
+    await mkdir(join(data,'desktop-local'),{recursive:true});
+    for(const [index,row] of accounts.entries()){
+      const scenario=scenarios[index];
+      if(!scenario.plan || scenario.revoked)continue;
+      await writeFile(join(data,'desktop-local',row.id+'.dpapi'),'mock-indicator-only');
+      row.desktop=endpoint==='Cluster'?{...row.link.observation,workspaceId:'fixture-'+index}:
+        {state:'connected',email:row.email,userId:'user_fixture_'+index,
+        workspaceId:'fixture-'+index,plan:scenario.plan,checkedAt:now,onlineVerifiedAt:now,lastSuccessAt:now,
+        quota:{status:'available',windows:[{durationMinutes:300,usedPercent:0,resetsAt:now+3600},{durationMinutes:10080,usedPercent:0,resetsAt:now+86400}]}};
+    }
+  }
+  if (endpoint === 'Fingerprint' || endpoint === 'CodexSafety') {
     for (const [index, days] of [7,2,1,-1].entries()) {
       accounts[index].subscriptionPurchaseDate=day(days-30);
+      if(index<2)accounts[index].desktop={state:'connected',email:accounts[index].email,userId:'user_'+index,workspaceId:'fake-space-'+index,
+        plan:scenarios[index].plan,checkedAt:now,onlineVerifiedAt:now,lastSuccessAt:now,quota:{status:'available',windows:[{durationMinutes:300,usedPercent:5,resetsAt:now+3000}]}};
+
     }
     const row=accounts[4];
     row.link=null;
@@ -265,7 +288,9 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
       plan:'free',checkedAt:now,onlineVerifiedAt:now,lastSuccessAt:now,quota:{status:'available',windows:[{durationMinutes:300,usedPercent:2,resetsAt:now+3000}]},
       subscriptionCheck:{source:'subscription',until:now+7*86400+3600,checkedAt:now}};
     await mkdir(join(data,'desktop-local'),{recursive:true});
-    await writeFile(join(data,'desktop-local',row.id+'.dpapi'),'mock-indicator-only');
+    for(const candidate of [accounts[0],accounts[1],row]){
+      await writeFile(join(data,'desktop-local',candidate.id+'.dpapi'),'mock-indicator-only');
+    }
   }
   if (performanceCount) accounts.forEach((a, i) => {
     a.tags = ['项目' + (i % 10), '观察期', '测试账号'];
@@ -280,9 +305,10 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     ...(mode === 'fixture' ? {accountFilters:{query:'旧搜索',plan:'plus',availability:'available',rebind:'native',
       detailed:{availabilities:['unchecked','available'],tags:['筛选测试'],connections:['connected']}}} : {}),
     settings:{lockMinutes:5,reviewDays:30,autoRefreshMinutes:0,
-      ...(performanceCount ? {codexRefreshMinutes:0, desktopMonitor:false} : {}),
+      ...(performanceCount || endpoint==='Cluster' ? {codexRefreshMinutes:0, desktopMonitor:false} : {}),
       // Keep the pre-join phase separate from the cohort scheduler test.
       ...(cohort && process.env.TEAM_JOIN_FIXTURE === '1' ? {codexRefreshMinutes:0} : {}),
+      ...(mode==='team-fixture'||endpoint==='Compact'?{desktopMonitor:false}:{}),
       ...(endpoint==='CodexSafety'?{codexRefreshMinutes:5,autoRefreshAccounts:[]}: {})}}));
   const nonce = randomBytes(12);
   const salt = randomBytes(16);
@@ -435,7 +461,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 
 if (mode.endsWith('fixture')) {
   await fixture();
-  if (endpoint === 'CodexSafety') await (await import('./codex-safety-smoke.mjs')).prepare(data);
+  if (endpoint === 'CodexSafety') await (await import('./account-auth-smoke.mjs')).prepare(data);
   process.exit(0);
 }
 const browser = await chromium.connectOverCDP(endpoint);
@@ -513,6 +539,12 @@ if ([FloatingWindowCheck]::HasTopmost(${appPid}) -ne $${expected}) { exit 1 }
 execFileSync('powershell.exe',['-NoProfile','-OutputFormat','Text','-NonInteractive','-EncodedCommand',Buffer.from(pinCheck,'utf16le').toString('base64')],{windowsHide:true});
 }
 
+if (expectedBuild && ['team','update','safety','fingerprint','cluster','compact','editor'].includes(mode)) {
+  await page.waitForFunction(() => !!window.__TAURI_INTERNALS__?.invoke);
+  const running = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('running_build'));
+  assert.equal(running, expectedBuild, 'WebView must belong to the tested executable');
+  console.log('PASS: running executable SHA-256',running);
+}
 if (mode === 'ranking') await page.clock.install();
 // Only the explicit live check should contact GitHub.
 if (mode !== 'update-live') {
@@ -547,14 +579,35 @@ if (mode !== 'update-live') {
   await page.evaluate(mockUpdates,version);
 }
 if (mode === 'compact') {
-  await page.evaluate(() => {
-    const fetch = window.fetch.bind(window);
-    const gate = new Promise(resolve => {window.releaseCompactRefresh = resolve;});
-    window.fetch = async (url, options) => {
-      if (String(url).endsWith('/refresh_accounts')) await gate;
-      return fetch(url, options);
+  // Simulate the native monitor and its change event. Keep the real vault and window.
+  await page.addInitScript(() => {
+    const fetch=window.fetch.bind(window);
+    const reply=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json','Tauri-Response':'ok'}});
+    let changed;
+    window.fetch=async(url,options)=>{
+      const cmd=decodeURIComponent(String(url).split('/').pop());
+      if(cmd==='plugin:event|listen'){
+        const {event,handler}=JSON.parse(options.body);
+        if(event==='personal-changed')changed=handler;
+      }
+      if(cmd==='monitor_desktop'){
+        const {expectedAccount}=JSON.parse(options.body);
+        if(expectedAccount && expectedAccount!==window.atlasId)return reply(null);
+        if(expectedAccount && window.nextWeek!==undefined){
+          window.sampledWeek=window.nextWeek;
+          window.__TAURI_INTERNALS__.runCallback(changed,{event:'personal-changed',payload:null});
+        }
+        return reply({verifiedAccount:window.atlasId,email:'atlas@example.com',userId:'user_fixture_0'});
+      }
+      if(cmd==='snapshot' && window.sampledWeek!==undefined){
+        const book=await (await fetch(url,options)).json();
+        book.accounts.find(a=>a.id===window.atlasId).observed.quota.windows[1].usedPercent=window.sampledWeek;
+        return reply(book);
+      }
+      return fetch(url,options);
     };
   });
+  await page.reload();
 }
 await heading('解锁账号库').waitFor();
 if (mode === 'fingerprint') {
@@ -596,7 +649,7 @@ if (mode === 'health') {
   process.exit(0);
 }
 if (mode === 'safety') {
-  try { await (await import('./codex-safety-smoke.mjs')).verify(page, data, master); }
+  try { await (await import('./account-auth-smoke.mjs')).verify(page, data); }
   finally { await browser.close(); }
   process.exit(0);
 }
@@ -810,7 +863,7 @@ if (mode === 'fingerprint') {
         window.subscriptionRequests.push(JSON.parse(options.body));
         await new Promise(resolve=>{window.releaseSubscription=resolve;});
         window.refreshedSubscription=true;
-        return reply(null);
+        return reply(true);
       }
       if(window.refreshedSubscription && String(url).endsWith('/snapshot')){
         const data=await (await fetch(url, options)).json();
@@ -844,8 +897,7 @@ if (mode === 'fingerprint') {
   await page.locator('.detailed-filters summary').click();
   await button('恢复默认').click();
   await page.keyboard.press('Escape');
-  // Atlas starts with a manual Free plan. Batch defaults use its detected
-  // Pro plan only after the asynchronous fixture refresh has completed.
+  // A verified desktop reading supersedes the older legacy profile.
   await page.locator('tr[data-row]').filter({hasText:'atlas@example.com'}).locator('.pill.plan-pro200').waitFor();
   const saved=(await snapshot()).accounts.find(row=>row.number==='GPT-005');
   assert.equal(await page.getByLabel('分组方式',{exact:true}).inputValue(),'owner');
@@ -855,7 +907,7 @@ if (mode === 'fingerprint') {
   for(const [i,tone] of tones.entries()){
     const chip=button('刷新订阅 GPT-00'+(i+1));
     assert.equal(await chip.getAttribute('data-tone'),tone);
-    assert.equal(await chip.getAttribute('aria-disabled'),String(i!==4));
+    assert.equal(await chip.getAttribute('aria-disabled'),String(i===2||i===3));
   }
   // Cards use content-visibility:auto. Their attributes can be available a
   // frame before the subscription label participates in layout.
@@ -1239,20 +1291,50 @@ if (mode === 'team') {
   const localRows=await page.evaluate(async()=>(await window.__TAURI_INTERNALS__.invoke('snapshot')).accounts);
   const fixtures=[];
   assert.equal(localRows.length,25);
-  for(const row of localRows.filter(r=>r.linkProfile && r.observed.state!=='reauth')){
-    const path=join(data,'codex',row.linkProfile,'fixture.json');
-    const original=JSON.parse(await readFile(path,'utf8'));
-    fixtures.push({row,path,original});
-    await writeFile(path,JSON.stringify({...original,short:0,week:0,reached:null}));
+  for(const row of localRows.filter(r=>r.desktopSaved)){
+    const original=JSON.parse(await readFile(join(data,'codex',row.linkProfile,'fixture.json'),'utf8'));
+    fixtures.push({row,original});
   }
+  // UI-only responses use no external accounts. Rust loopback tests cover transport.
+  await page.evaluate(fixtures=>{
+    const fetch=window.fetch.bind(window);
+    const reply=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json','Tauri-Response':'ok'}});
+    window.readings=new Map();
+    window.fetch=async(url,options)=>{
+      const cmd=String(url).split('/').pop();
+      if(cmd==='refresh_saved_desktop'){
+        const {id}=JSON.parse(options.body);
+        const sample=fixtures.find(item=>item.row.id===id).original;
+        const used=window.showUsage;
+        const windows=[{durationMinutes:300,usedPercent:used?sample.short:0,resetsAt:sample.resetsAt},
+          {durationMinutes:10080,usedPercent:used?sample.week:0,resetsAt:sample.resetsWeek}];
+        const trial=sample.skydive?.primary;
+        const skydive=trial?{kind:'separate',trial:true,willReset:false,windows:[{usedPercent:trial.usedPercent,
+          durationMinutes:trial.windowDurationMins,resetsAt:trial.resetsAt}]}:sample.plan==='pro'?{kind:'shared'}:null;
+        window.readings.set(id,{windows,status:windows.some(w=>w.usedPercent>=100)?'limitReached':'available',skydive});
+        return reply(true);
+      }
+      if(cmd==='desktop_authorization')return reply({current:false,supported:true,valid:false,saved:false,instance:false});
+      if(cmd==='quick_desktop'){
+        window.authRequest=JSON.parse(options.body).request;
+        await new Promise(resolve=>{window.endAuth=resolve;});
+        return reply('模拟授权已结束');
+      }
+      if(cmd==='cancel_codex_login'){window.cancelled=JSON.parse(options.body).attempt;window.endAuth();return reply(true);}
+      if(cmd==='snapshot'){
+        const book=await (await fetch(url,options)).json();
+        for(const row of book.accounts??[])if(window.readings.has(row.id))row.observed.quota=window.readings.get(row.id);
+        return reply(book);
+      }
+      return fetch(url,options);
+    };
+  },fixtures);
   const meter=(row)=>page.locator('tr[data-row="'+row.id+'"] .quota-dial:not([data-tone=skydive])');
   const values=row=>meter(row).evaluateAll(nodes=>nodes.map(n=>Number(n.getAttribute('aria-valuenow'))));
   await button('刷新 Codex').click();
   await page.locator('.table-heading').getByText(/零用量 22 个/).waitFor({timeout:60000});
-  for(const {row,path,original} of fixtures){
-    assert.deepEqual(await values(row),[100,100]);
-    await writeFile(path,JSON.stringify(original));
-  }
+  for(const {row} of fixtures)assert.deepEqual(await values(row),[100,100]);
+  await page.evaluate(()=>{window.showUsage=true;});
   await button('刷新 Codex').click();
   await page.locator('.table-heading').getByText(/本次检查 22 个，取得有效额度 22 个 · 有用量 8 个 · 零用量 14 个 · 跳过 3 个/).waitFor({timeout:60000});
   for(const {row,original} of fixtures){
@@ -1305,7 +1387,7 @@ if (mode === 'team') {
   await captureHint(skyRow.locator('.quick-subscription'),'subscription',/订阅期限/);
   await captureHint(skyRow.locator('[data-hint-heading="账号套餐"]'),'plan',/Codex 核验/);
   await captureHint(skyRow.locator('[data-hint-heading="账号状态"]'),'status',/额度用尽/);
-  await captureHint(skyRow.locator('[data-hint-heading="Codex 连接"]'),'connection',/独立 CLI/);
+  await captureHint(skyRow.locator('[data-hint-heading="Codex 连接"]'),'connection',/本机已保存授权/);
   await captureHint(page.locator('.local-login-status'),'login',/本机 Codex/);
   await captureHint(button('表格视图'),'toolbar',/表格视图/);
   await page.mouse.move(0,0);
@@ -1530,7 +1612,7 @@ if (mode === 'team') {
   assert(!(await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('snapshot'))).accounts.some(row=>row.email==='imported@example.com'));
   await button('查看 GPT-004 详情').click();
   const connection = dialog.locator('.connection-panel');
-  await connection.getByText('需重新登录',{exact:true}).waitFor();
+  await connection.getByText('未授权',{exact:true}).waitFor();
   assert.equal(await connection.getByText(/当前额度来自团队成员 Alice/).count(),0);
   assert.equal(await connection.getByRole('progressbar',{name:/剩余 58%/}).count(),0);
   assert.equal(await connection.getByRole('button',{name:'刷新',exact:true}).count(),0);
@@ -1553,71 +1635,25 @@ if (mode === 'team') {
   await warning.getByRole('checkbox',{name:/我已确认/}).check();
   assert(await warning.getByRole('button',{name:'退出并自动登录'}).isEnabled());
   assert(await quick.isEnabled());
-  await warning.getByRole('button',{name:'取消',exact:true}).click();
-  await atlasDetail.getByRole('button',{name:'授权 Codex',exact:true}).click();
-  const staging=join(data,'desktop-local');
-  const hasStagedLogin=async()=>{
-    for (const name of await readdir(staging).catch(()=>[])) {
-      if(name.startsWith('login-') && (await readdir(join(staging,name)).catch(()=>[])).includes('request-received.txt')) return true;
-    }
-    return false;
-  };
-  for(let i=0;i<100 && !await hasStagedLogin();i++) await page.waitForTimeout(75);
-  assert(await hasStagedLogin(),await warning.innerText());
-  await warning.getByRole('button',{name:'取消操作'}).click();
-  await warning.getByText(/已取消，本次没有替换/).waitFor();
-  assert.equal(await hasStagedLogin(),false);
-  assert(!(await readdir(staging)).some(name=>name.endsWith('.dpapi')));
-  console.log('PASS: cancelled desktop authorization removes staging and preserves the default desktop');
-  await warning.getByRole('button',{name:'取消',exact:true}).click();
-  // The pending mock sends no OAuth URL and opens no browser. Cancellation
-  // must not change either the original binding or the team marker.
-  const snapshotBinding = () => page.evaluate(async () => {
-    const book = await window.__TAURI_INTERNALS__.invoke('snapshot');
-    return book.accounts.find(row => row.email === 'atlas@example.com')?.linkProfile;
-  });
-  const originalBinding = await snapshotBinding();
-  assert(originalBinding);
-  await atlasDetail.locator('.cli-options summary').click();
-  await atlasDetail.getByRole('button',{name:'重新连接',exact:true}).click();
-  const cancelLogin = atlasDetail.getByRole('button',{name:'取消登录',exact:true});
-  await cancelLogin.waitFor();
-  const pendingRoot = join(data,'codex');
-  const sawStart = async () => {
-    for (const profile of await readdir(pendingRoot)) {
-      if ((await readdir(join(pendingRoot,profile)).catch(()=>[])).includes('request-received.txt')) return true;
-    }
-    return false;
-  };
-  for (let attempt=0; attempt<80 && !(await sawStart()); attempt++) await page.waitForTimeout(75);
-  assert(await sawStart());
-  await cancelLogin.click();
-  await atlasDetail.getByText('已取消 Codex 登录。',{exact:true}).waitFor();
-  assert.equal(await snapshotBinding(),originalBinding);
-  assert.equal(await atlasDetail.getByText(/小周近期选择/).count(),0);
-  console.log('PASS: cancelled switch and pending login preserve the original profile and prior selection');
+  await quick.click();
+  await page.waitForFunction(()=>!!window.endAuth);
+  await warning.getByRole('button',{name:'取消操作',exact:true}).click();
+  await warning.waitFor({state:'hidden'});
+  assert(await page.evaluate(()=>window.cancelled===window.authRequest.attempt && window.authRequest.action==='authorize'));
+  const updated=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('snapshot'));
+  assert.equal(updated.accounts.find(row=>row.id===atlas).linkProfile,localRows.find(row=>row.id===atlas).linkProfile);
+  console.log('PASS: simulated authorization cancellation targets the correct attempt and preserves the old association');
   const mockRequests = async () => readFile(process.env.TEAM_MOCK_LOG,'utf8').catch(err=>{if(err.code==='ENOENT')return '';throw err;});
   const selectionRequests = async () => (await mockRequests()).trim().split('\n').filter(Boolean)
     .map(line=>JSON.parse(line)).filter(row=>row.path==='/v1/me/usage' && row.method==='PUT');
   assert.equal((await selectionRequests()).length,0);
-  // The inert /fixture URL is rejected by the real browser helper. Only the
-  // fake app-server may signal success in this private test directory.
-  await writeFile(join(pendingRoot,'simulate-automatic-login'),'1');
-  await atlasDetail.getByRole('button',{name:'自动连接 Codex CLI',exact:true}).click();
-  await cancelLogin.waitFor();
-  for (let attempt=0; attempt<80 && !(await sawStart()); attempt++) await page.waitForTimeout(75);
-  assert(await sawStart());
-  const logins=[];
-  for(const name of await readdir(pendingRoot)) {
-    if ((await readdir(join(pendingRoot,name)).catch(()=>[])).includes('request-received.txt')) logins.push(name);
-  }
-  assert.equal(logins.length,1);
+  await atlasDetail.getByRole('button',{name:'管理本机授权'}).click();
+  await quick.click();
+  await page.waitForFunction(()=>window.authRequest.attempt!==window.cancelled);
+  await page.evaluate(()=>window.endAuth());
+  await warning.waitFor({state:'hidden'});
   assert.equal((await selectionRequests()).length,0);
-  await writeFile(join(pendingRoot,logins[0],'complete-login.txt'),'atlas@example.com');
-  await atlasDetail.getByText('已绑定 Codex 账号，请查看额度与连接状态。',{exact:true}).waitFor();
-  assert.equal(await snapshotBinding(),logins[0]);
-  assert.equal((await selectionRequests()).length,0);
-  console.log('PASS: personal binding succeeds without publishing a team selection');
+  console.log('PASS: completing the simulated authorization dialog does not publish a team selection');
   await atlasDetail.getByRole('button',{name:'显示密码'}).click();
   await atlasDetail.getByText('mock-login-password',{exact:true}).waitFor();
   await atlasDetail.getByRole('button',{name:'关闭',exact:true}).click();
@@ -1700,6 +1736,10 @@ if (mode === 'desktop' || mode === 'compact') {
   assert.deepEqual(geometry,{handle:true,buttons:true,heights:1,cursor:'grab'});
 }
 if (mode === 'compact' || mode === 'desktop') {
+  if(mode==='compact')await page.evaluate(async()=>{
+    const book=await window.__TAURI_INTERNALS__.invoke('snapshot');
+    window.atlasId=book.accounts.find(a=>a.email==='atlas@example.com').id;
+  });
   await localStatus.getByText('点击检测',{exact:true}).waitFor();
   await page.evaluate(()=>{window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'));});
   assert(!(await readdir(localHome)).includes('local-launches.txt'));
@@ -1724,7 +1764,6 @@ if (mode === 'compact') {
   checkTopmost(false);
   await enter.click();
   await compactSize();
-  await page.evaluate(()=>window.releaseCompactRefresh());
   const quota = panel.getByRole('region',{name:'账号额度'});
   await quota.locator('progress').first().waitFor();
   assert.equal(await quota.locator('.quota-dial').count(),0);
@@ -1743,15 +1782,11 @@ if (mode === 'compact') {
   assert.equal(await panel.getAttribute('data-local-login'),null);
   await button('上一张账号卡').click();
   assert.equal(await panel.locator('.compact-identity strong').textContent(),first);
-  // Change only the synthetic provider response. The card must render a fresh backend reading.
-  const profiles = join(dataDir,'codex');
-  for (const directory of await readdir(profiles)) {
-    const path = join(profiles,directory,'fixture.json');
-    const fixture = JSON.parse(await readFile(path,'utf8'));
-    if (fixture.email === 'atlas@example.com') await writeFile(path,JSON.stringify({...fixture,week:59}));
-  }
+  // Only the explicit monitor request can promote this sample to the visible snapshot.
+  await page.evaluate(()=>{window.nextWeek=59;});
   await button('刷新当前账号额度').click();
   await panel.getByText('41%',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.sampledWeek),59);
   await page.screenshot({path:join(output,'compact-pass.png')});
   assert(await panel.evaluate(el=>el.scrollHeight<=el.clientHeight && el.scrollWidth<=el.clientWidth));
   await button('下一张账号卡').click();
@@ -1785,7 +1820,7 @@ if (mode === 'compact') {
   assert.deepEqual(await workspace(),bounds);
   checkTopmost(false);
   await checkGripCenter();
-  console.log('PASS: native compact sizing and topmost, live quota refresh, account selection, normal/maximized restore, and locked vault');
+  console.log('PASS: native compact sizing and topmost, simulated native quota refresh, account selection, normal/maximized restore, and locked vault');
   await browser.close();
   process.exit(0);
 }
@@ -1830,6 +1865,7 @@ if (mode === 'update') {
   await panel.screenshot({path:join(output,'public-update.png')});
   assert.equal(await panel.locator('code').count(),0);
   const beta = panel.getByRole('switch',{name:'接收 Beta 版本更新'});
+  if (expectedBuild) await panel.getByText('构建 '+expectedBuild.slice(0,12),{exact:false}).waitFor();
   const defaultBeta = (await panel.getByText(/^当前版本 v/).innerText()).includes('-beta.');
   assert.equal(await beta.isChecked(), defaultBeta);
   assert.equal(await page.evaluate(() => window.lastCheckBeta), defaultBeta);

@@ -3439,7 +3439,8 @@ export function mountScene(root, initial, saved, actions) {
     const controls = [
       ['result', '聚焦账号', ''],
       ['inspect', '账号详情', ''],
-      ['refresh', '刷新额度', why || (a.frozen && '冻结中')],
+      ['refresh', '刷新额度', !a.manage ? '无管理权限' : a.accessBlock || (!a.auth && '请先授权') ||
+        ((a.transferring || (a.job && a.job !== 'scan')) && '正在执行')],
       ['scanNow', '测试指纹', taskBlock(a, 'scan')],
       ['queueOne', '加入测试', taskBlock(a, 'scan') || (a.queue && '已入队')],
       ['authOne', '加入授权', taskBlock(a, 'auth') || (a.queue && '已入队')],

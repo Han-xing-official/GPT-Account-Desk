@@ -12,11 +12,10 @@ function reason(row:Account, checked:boolean, now:number) {
   const obs = row.observed;
   if (isManuallyUnavailable(row)) return row.availability==='frozen'?'冻结中':'已手动停用';
   if (row.pendingDisconnect) return '断开待核对';
-  if (!row.linkProfile) return '未绑定托管 Codex';
+  if (!(row.desktopCurrent || row.desktopSaved || row.instanceReady)) return '未授权';
   if (obs?.state==='reauth') return '需重新登录';
   if (!checked) return '本次跳过';
   if (!obs) return '无核验记录';
-  if (row.observedOnDesktop) return '本机检测结果较新';
   if (obs.state==='unreachable') return '读取失败';
   if (obs.state==='identityMismatch' || obs.identityUnverified) return '身份待核对';
   if (!obs.quota?.windows.length) return '未返回额度窗口';
@@ -33,7 +32,7 @@ export function makeReport(previous:Account[], scope:Account[], checked:Account[
     const issue = reason(row,actual.has(row.id),now);
     const obs = row.observed;
     const old = before.get(row.id);
-    const prior = old && old.linkProfile===row.linkProfile && old.email===row.email ? activeObservation(old) : null;
+    const prior = old && old.observed?.workspaceId===row.observed?.workspaceId && old.email===row.email ? activeObservation(old) : null;
     const windows = (issue ? [] : obs?.quota?.windows ?? []).map((w,index)=>{
       const prev = w.durationMinutes && prior?.quota?.windows.find(p=>p.durationMinutes===w.durationMinutes);
       return {
@@ -43,7 +42,7 @@ export function makeReport(previous:Account[], scope:Account[], checked:Account[
     });
     const category:Category = issue ? 'missing' : windows.some(w=>w.used>0) ? 'used' : 'full';
     return {id:row.id,number:row.number,plan:plans[planGroup(row)],category,windows,
-      at:actual.has(row.id) && obs && !row.observedOnDesktop ? time(obs.checkedAt) : '跳过',
+      at:actual.has(row.id) && obs ? time(obs.checkedAt) : '跳过',
       status:issue || effectiveStatus(row,now).label};
   });
   const used = rows.filter(r=>r.category==='used').length;

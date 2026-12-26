@@ -20,7 +20,7 @@ export function accountValue(account: Account, now: number) {
   const observation = displayObservation(account,now);
   const status = observation?.state ?? connectionState(account);
   if (status !== 'connected' || !observation) {
-    return {kind: 'pending', reason: status ? connectionLabels[status] : '未连接 Codex'} as const;
+    return {kind: 'pending', reason: status ? connectionLabels[status] : '未授权'} as const;
   }
   const quota = observation.quota;
   if (observation.identityUnverified) return {kind: 'pending', reason: '仅匹配邮箱，身份待核对'} as const;

@@ -12,8 +12,6 @@ pub struct Owner {
 }
 
 pub const DUPLICATE: &str = "此身份 ID 与其他账号重复，已暂停匹配。请核对账号和工作区。";
-pub const NO_ID: &str = "仅匹配到邮箱，未返回身份 ID。无法核验身份或归属账号范围内的日志。";
-pub const AMBIGUOUS: &str = "返回的身份或工作区不唯一，请确认当前工作区后再检查。";
 
 pub fn compare(
     known: Option<&str>,
@@ -84,7 +82,6 @@ pub fn reconcile_login(
     rows: &mut [Account],
     id: Uuid,
     verified: &Observation,
-    replacing_cli: bool,
 ) -> Result<bool, &'static str> {
     let user = verified.user_id.as_deref();
     let workspace = verified.workspace_id.as_deref();
@@ -159,10 +156,8 @@ pub fn reconcile_login(
     {
         return Err(conflict);
     }
-    if !replacing_cli && row.link.is_some() {
-        return Err(
-            "独立 CLI 仍绑定旧工作区。请先在账号详情中重新连接或断开旧 CLI，再授权新工作区。",
-        );
+    if row.link.is_some() {
+        return Err("旧版关联仍绑定原工作区。请先在账号详情中清理旧关联，再授权新工作区。");
     }
     let row = rows.iter_mut().find(|a| a.info.id == id).ok_or(conflict)?;
     retain_usage_windows(row);

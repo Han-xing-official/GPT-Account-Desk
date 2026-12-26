@@ -124,9 +124,15 @@ export function UpdateReminder({update, view}: {update: ReturnType<typeof useApp
 export function AppUpdateCard({update, busy}: {update: ReturnType<typeof useAppUpdates>; busy: boolean}) {
   const available = update.info?.available;
   const current = update.info?.currentVersion ?? version;
+  const [build, setBuild] = useState<string | null>(null);
+  useEffect(() => {
+    void invoke<string | null>('running_build').then(setBuild).catch(() => {});
+  }, []);
   return <section id="pref-5" className="settings-card settings-update" aria-label="应用更新">
     <div className="settings-heading"><div className="section-icon"><Download size={19}/></div>
-      <h3>应用更新</h3><span className="settings-version">当前版本 v{current}</span></div>
+      <h3>应用更新</h3><span className="settings-version">当前版本 v{current}
+        {build && <span data-hint={'运行中程序的 SHA-256 · '+build} style={{userSelect:'text'}}> · 构建 {build.slice(0,12)}</span>}
+      </span></div>
     <label className="settings-row">
       <span className="path-info"><strong>接收 Beta 版本更新</strong>
         <small>{update.includeBeta ? '同时接收正式版和测试版，测试版可能不稳定。'

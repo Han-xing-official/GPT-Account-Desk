@@ -163,12 +163,12 @@ export function QuotaMeter({account, now, compact = false, dashboard = false, di
         : observation.state === 'unreachable' ? '读取失败' : '未返回额度'}
     </span>;
   const missing = !sky && ['plus','business','team'].includes(planGroup(account))
-    ? account.linkProfile && !account.desktopSaved && !account.instanceReady && !account.desktopCurrent
+    ? !account.desktopSaved && !account.instanceReady && !account.desktopCurrent
       ? 'Skydive 暂无读数，可通过桌面授权查询试用额度' : 'Skydive 暂未返回独立额度'
     : undefined;
   return <QuotaReadings quota={quota} now={now} compact={compact} dashboard={dashboard} showShort={showShort} dials={dials}
     stale={observation?.state !== 'connected' || !observation.onlineVerifiedAt} number={account.number}
-    source={observation?.verifiedBy || (account.observedOnDesktop ? '本机 Codex' : '托管 Codex')}
+    source={observation?.verifiedBy || (account.observedOnDesktop ? '本机 Codex' : '旧版记录')}
     verifiedAt={observation?.onlineVerifiedAt} monitorStatus={account.monitorStatus} nextCheck={account.nextCheck} missing={missing}/>;
 }
 

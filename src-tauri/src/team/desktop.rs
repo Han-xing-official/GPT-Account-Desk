@@ -149,6 +149,7 @@ pub async fn switch_team_desktop_account(
     if window.label() != "main" {
         return Err("请在账号簿主窗口确认切换。".into());
     }
+    let _job = state.codex_jobs.start(crate::CodexJob::Browser)?;
     let _desktop = state.reserve_desktop()?;
     let login = Login::start(&state, device, id, revision)?;
     if tasks_confirmed != Some(true) {
