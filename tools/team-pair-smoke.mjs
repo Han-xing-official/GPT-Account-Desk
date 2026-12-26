@@ -222,7 +222,7 @@ exercise: try{
   await pull(a);
   assert.equal(Object.keys((await snap(a)).devices.accounts).length,0);
   assert.equal((await snap(b)).accounts.length,second.accounts.length);
-  assert.equal((await invoke(a,'local_codex_identity',{force:true})).teamChecked,false);
+  assert.equal(await invoke(a,'monitor_desktop',{automatic:false}),null,'no desktop session in the isolated vault');
   if(process.env.QA_ANNOUNCEMENT_ONLY==='1'){
     const dialog=p=>p.getByRole('dialog',{name:'团队公告',exact:true});
     const note=join(dir,'公告 preview.txt');
@@ -1230,6 +1230,26 @@ async function checkDistribution(a,b,id,email,name){
   assert.equal(after.devices.accounts[id].manager,(await snap(a)).devices.device);
   await assert.rejects(()=>command(b,'withdraw',{account:id}),/K2/);
   await assert.rejects(()=>command(b,'renumber',{account:id,number:'GPT-998'}),/K2/);
+  const archive = async (page, archived) => {
+    const current = await snap(page);
+    const row = current.accounts.find(r=>r.id===id);
+    assert.equal(row.archiveScope,page===a?'team':'readOnly');
+    return invoke(page,'set_account_archived',{id,team:true,archived,
+      reason:archived?'分发测试':null,editVersion:row.editVersion,vaultGeneration:current.vaultGeneration});
+  };
+  await archive(a,true);
+  await command(a,'sync');
+  await pull(b);
+  const shared = (await snap(b)).accounts.find(r=>r.id===id);
+  assert(shared.teamArchived && shared.archiveReason==='分发测试');
+  await assert.rejects(()=>archive(b,false),/管理权限/);
+  await archive(a,false);
+  await command(a,'sync');
+  await pull(b);
+  const restored = (await snap(b)).accounts.find(r=>r.id===id);
+  assert.equal(restored.archivedAt,null);
+  assert.equal(restored.archiveReason,null);
+  console.log('PASS: K2 receives team archives, cannot restore, and receives owner restores');
   await command(a,'renumber',{account:id,number:'GPT-981'});
   await pull(b);
   assert.equal((await snap(b)).accounts.find(a=>a.id===id).number,'GPT-981');
