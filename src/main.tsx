@@ -984,15 +984,17 @@ function App() {
 
   function archiveAccount(account: Account, reason?:string) {
     if (!current) return;
-    const archived = !account.archivedAt;
+    const archived = reason !== undefined;
     void run<Unlocked>('archive-account', () => invoke('set_account_archived', {
-      id: account.id, archived, reason, vaultGeneration: current.vaultGeneration,
+      id: account.id, archived, reason, team: !!account.archiveScope, editVersion: account.editVersion, vaultGeneration: current.vaultGeneration,
     }), result => {
       applySnapshot(result);
       setConfirmation(null);
       setActiveId(null);
       setSelected(previous => new Set([...previous].filter(id => id !== account.id)));
-      setNotice({text: archived ? '已移到归档账号。' : '已恢复到账号列表。'});
+      setNotice({text: account.archiveScope
+        ? (archived ? '已归档，将同步到团队。' : '已恢复，将同步到团队。')
+        : archived ? '已移到归档账号。' : '已恢复到账号列表。'});
     });
   }
 
@@ -1635,7 +1637,7 @@ function App() {
           void deviceSync.run({op:'acceptEmail',account:active.id,email:active.pendingEmail,version:current.devices.version,edit:active.editVersion});
       }} autoRefresh={!active.archivedAt && !!current.settings.desktopMonitor && (!refreshAccounts || refreshAccounts.includes(active.id))} takeOrigin={() => {const origin = passOrigin.current; passOrigin.current = null; return origin;}}
       close={() => setActiveId(null)} edit={() => setEditing(active.id)} mark={status => mark([active.id], status)}
-       archive={() => active.archivedAt ? archiveAccount(active) : setConfirmation('archive')}
+       archive={publish => active.archivedAt && !publish ? archiveAccount(active) : setConfirmation('archive')}
       remove={() => setConfirmation('remove')} rebind={() => setConfirmation('rebind')} copy={kind => void copy(active.id, kind)}
       pin={() => invoke('pin_credential', {id: active.id})}
       switchDesktop={direct => {if(backgroundAuth){setNotice({text:'已有授权正在进行，请在标题栏查看。'});return;}setDirectDesktop(direct);setConfirmation('switch-desktop');}}
@@ -1657,7 +1659,7 @@ function App() {
     </Modal>}
     {freezeIds.length>0 && freezeTargets.length===freezeIds.length && <FreezeDialog targets={freezeTargets}
       close={()=>setFreezeIds([])} busy={!!busy} confirm={time=>mark(freezeIds,'frozen',time)}/>}
-    {confirmation==='archive'&&active&&<ArchivePrompt key={active.id} account={active} busy={!!busy}
+    {confirmation==='archive'&&active&&<ArchivePrompt key={[active.id,active.archiveScope,active.editVersion].join('/')} account={active} busy={!!busy}
       close={()=>{if(!busy)setConfirmation(null);}} confirm={reason=>archiveAccount(active,reason)}/>}
     {batchPreview&&<Modal title="确认指纹测试" close={()=>setConfirmation(null)} variant="account-prompt">
       <div className="modal-body">
