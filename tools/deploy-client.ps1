@@ -2,7 +2,9 @@
 param(
     [Parameter(Mandatory)][string]$Program,
     [Parameter(Mandatory)][string]$ExpectedHash,
-    [Parameter(Mandatory)][string]$Client
+    [Parameter(Mandatory)][string]$Client,
+    [Parameter(Mandatory)][string]$PreviousBuild,
+    [Parameter(Mandatory)][IO.FileStream]$DeliveryLock
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +17,9 @@ if ($destination.Name -ne 'Account Desk.exe' -or $destination.FullName -eq $sour
     throw 'Expected an existing, separate Account Desk installation.'
 }
 $folder = $destination.DirectoryName
+if (!$DeliveryLock.CanWrite -or $DeliveryLock.Name -ne (Join-Path $folder '.account-desk-delivery.lock')) {
+    throw 'Shared deployment must hold the matching client lock.'
+}
 $installedLoader = Join-Path $folder 'WebView2Loader.dll'
 $newLoader = Join-Path $source.DirectoryName 'WebView2Loader.dll'
 if ((Get-FileHash -LiteralPath $installedLoader).Hash -ne (Get-FileHash -LiteralPath $newLoader).Hash) {
@@ -26,9 +31,13 @@ if ($previousHash -eq $ExpectedHash) {
     return
 }
 
+if ($PreviousBuild -and $previousHash -ne $PreviousBuild) {
+    throw 'Another build was installed during verification. The newer installation has been preserved.'
+}
+
 # Never terminate an active client or change its vault. A running instance
 # can finish its current work using the original image until it restarts.
-$backup = Join-Path $folder ('backup-before-local-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $previousHash.Substring(0,8))
+$backup = Join-Path $folder ('backup-before-local-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $previousHash.Substring(0,8) + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
 [void](New-Item -ItemType Directory -Path $backup)
 $old = Join-Path $backup $destination.Name
 $staged = Join-Path $backup 'candidate.exe'
@@ -41,6 +50,9 @@ $running = Get-Process -Name 'Account Desk' -ErrorAction SilentlyContinue |
 try {
     if ((Get-FileHash -LiteralPath $old).Hash -ne $previousHash) { throw 'Installed client changed during deployment.' }
     [IO.File]::Move($staged, $destination.FullName)
+    if ((Get-FileHash -LiteralPath $destination.FullName).Hash -ne $ExpectedHash) {
+        throw 'The installation has changed. Original program preserved in the backup.'
+    }
 } catch {
     if (![IO.File]::Exists($destination.FullName)) { [IO.File]::Move($old, $destination.FullName) }
     throw

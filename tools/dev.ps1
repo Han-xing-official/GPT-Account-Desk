@@ -1,12 +1,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Setup','Check','Dev','Build','Smoke')]
+    [ValidateSet('Setup','Check','Dev','Build','Smoke','Status')]
     [string]$Task,
     [ValidateRange(1024,65535)]
     [int]$Port = 1420,
     [switch]$Release,
     [switch]$SkipClipboard,
+    [string]$ReviewedDelta,
     [switch]$SkipDeploy
 )
 
@@ -17,6 +18,21 @@ function Assert-Exit([string]$Step) {
     if ($LASTEXITCODE -ne 0) {
         throw "$Step failed (exit code $LASTEXITCODE)."
     }
+}
+# WebView2 may keep its debug socket briefly after the window exits.
+# Team also uses the next port for its loopback server.
+function Get-ScenarioPort([int]$BasePort, [string]$ScenarioName) {
+    $offset = switch ($ScenarioName) {
+        'Team' { 0 }
+        'CodexSafety' { 2 }
+        'Fingerprint' { 3 }
+        'Editor' { 4 }
+        'Update' { 5 }
+        'Compact' { 6 }
+        'Cluster' { 7 }
+    }
+    if ($BasePort -gt 65528) { return (65528 + $offset) }
+    return ($BasePort + $offset)
 }
 function Initialize-Node {
     $version = node -p 'process.versions.node'
@@ -30,8 +46,36 @@ function Initialize-Node {
     }
 }
 
+$scenarios = @('Team','CodexSafety','Fingerprint','Update','Editor','Compact','Cluster')
+function Invoke-ClientAcceptance([string]$Executable,[int]$BasePort,[bool]$Skip) {
+    $hash = (Get-FileHash -LiteralPath $Executable).Hash
+    if ($BasePort -eq 1420) { $BasePort = 19746 }
+    foreach ($scenario in $scenarios) {
+        $testPort = Get-ScenarioPort $BasePort $scenario
+        $lines = & ./tools/desktop-smoke.ps1 -Executable $Executable -Scenario $scenario -Port $testPort -SkipClipboard:$Skip
+        $lines
+        if ($lines -notcontains "PASS: running executable SHA-256 $hash" -or
+            (Get-FileHash -LiteralPath $Executable).Hash -ne $hash) {
+            throw "Unexpected executable during $scenario"
+        }
+    }
+}
+
 Push-Location $root
+$deliveryLock = $null
 try {
+    $localClient = Join-Path $root '.env.client.local.json'
+    if ($Task -eq 'Status') {
+        $config = Get-Content -LiteralPath $localClient -Raw -Encoding UTF8 | ConvertFrom-Json
+        node ./tools/client-delivery.mjs status $config.executable
+        Assert-Exit 'Client status'
+        $processes = Get-Process -Name 'Account Desk' -ErrorAction SilentlyContinue
+        $processes |
+            Where-Object { $_.Path -eq $config.executable } |
+            Select-Object Id,StartTime,Responding,MainWindowTitle
+        Write-Output 'The hash above identifies the installed file. Check the running build in Settings > Application Update.'
+        return
+    }
     if ($Task -eq 'Setup') {
         npm.cmd ci
         Assert-Exit 'npm ci'
@@ -83,22 +127,37 @@ try {
             }
         }
         'Build' {
+            $deploy = !$SkipDeploy -and (Test-Path -LiteralPath $localClient -PathType Leaf)
+            if ($deploy) {
+                $config = Get-Content -LiteralPath $localClient -Raw -Encoding UTF8 | ConvertFrom-Json
+                . ./tools/client-lock.ps1
+                $deliveryLock = Enter-ClientDelivery $config.executable
+                $installed = (Get-FileHash -LiteralPath $config.executable).Hash
+                node ./tools/client-delivery.mjs begin $config.executable $ReviewedDelta
+                Assert-Exit 'Shared client baseline'
+            }
             npm.cmd run tauri -- build --no-bundle
             Assert-Exit 'Tauri release build'
-            $localClient = Join-Path $root '.env.client.local.json'
-            if (!$SkipDeploy -and (Test-Path -LiteralPath $localClient -PathType Leaf)) {
-                $config = Get-Content -LiteralPath $localClient -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($Port -eq 1420) { $Port = 19746 }
+            if ($deploy) {
                 $hash = (Get-FileHash -LiteralPath $program).Hash
-                ./tools/desktop-smoke.ps1 -Executable $program -Scenario Team -Port $Port -SkipClipboard
-                ./tools/deploy-client.ps1 -Program $program -ExpectedHash $hash -Client $config.executable
+                $candidate = Join-Path $root ('.qa/client-delivery/build-' + [guid]::NewGuid().ToString('N'))
+                [void][IO.Directory]::CreateDirectory($candidate)
+                Copy-Item -LiteralPath $program,(Join-Path (Split-Path $program) 'WebView2Loader.dll') -Destination $candidate
+                $tested = Join-Path $candidate 'account-desk.exe'
+                if ((Get-FileHash -LiteralPath $tested).Hash -ne $hash) { throw 'Build changed during staging.' }
+                Invoke-ClientAcceptance $tested $Port $true | Tee-Object -FilePath (Join-Path $candidate 'acceptance.log')
+                node ./tools/client-delivery.mjs verify $config.executable $hash
+                Assert-Exit 'Source and installation verification'
+                ./tools/deploy-client.ps1 -Program $tested -ExpectedHash $hash -Client $config.executable -PreviousBuild $installed -DeliveryLock $deliveryLock
+                node ./tools/client-delivery.mjs record $config.executable ($scenarios -join ',')
+                Assert-Exit 'Delivery receipt'
             }
         }
         'Smoke' {
-            if ($Port -eq 1420) { $Port = 19746 }
-            ./tools/desktop-smoke.ps1 -Executable $program -Port $Port -SkipClipboard:$SkipClipboard
+            Invoke-ClientAcceptance $program $Port $SkipClipboard.IsPresent
         }
     }
 } finally {
+    if ($deliveryLock) { $deliveryLock.Dispose() }
     Pop-Location
 }

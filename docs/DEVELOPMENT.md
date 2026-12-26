@@ -52,13 +52,17 @@ git log -1 --oneline
 
 - `Check` 构建前端、检查 Rust 格式并运行 Rust 测试。首次原生构建可能需要数分钟。
 - `Build` 生成 `src-tauri\target\release\account-desk.exe` 和 `WebView2Loader.dll`。运行时两者放在同一目录。
-- `Smoke` 依次在隔离库运行 Team、CodexSafety、Fingerprint 和 Editor，支持 `-SkipClipboard` 和独立端口 `-Port`。截图、模拟库和各阶段日志位于 `.qa\desktop-*`。单独运行 `desktop-smoke.ps1` 默认执行 Team。
+- `Smoke` 依次在隔离库运行 Team、CodexSafety、Fingerprint、Update、Editor、Compact 和 Cluster，支持 `-SkipClipboard` 和独立端口 `-Port`。截图、模拟库和各阶段日志位于 `.qa\desktop-*`。单独运行 `desktop-smoke.ps1` 默认执行 Team。
 
 ### 本机客户端验收
 
-如需把构建交付到已有的便携版客户端，可在当前工作区根目录创建 Git 忽略的 `.env.client.local.json`，只填写现有程序的绝对路径。例如 `{"executable":"D:/Apps/Account Desk/Account Desk.exe"}`。
+共享便携版的 `.env.client.local.json` 仅放在主工作区，格式为 `{"executable":"F:/Apps/Account Desk/Account Desk.exe"}`。旧工作树如有同目标配置，将其改名为 `.env.client.local.json.disabled` 留存。独立工作树运行 `Build -SkipDeploy`，不要把其产物复制到共享安装目录。
 
-配置后，`./tools/dev.ps1 -Task Build` 会先构建，再用隔离的模拟库顺序运行 Team、CodexSafety 和 Fingerprint。运行中的程序在启动时记录自身 SHA-256，Team 和 CodexSafety 会核对该值，构建期间若有其他版本安装则保留新安装。验证通过后，脚本核对构建哈希及 WebView2 加载器，将旧版程序和加载器保存在客户端目录下的 `backup-before-local-*`，再替换主程序。相同构建跳过替换。正在运行的实例需要退出后重开，最小化到托盘的实例可通过托盘菜单退出。脚本不会强制结束进程。重开后到「设置 → 应用更新」核对运行中构建号（SHA-256 前 12 位）。同版本号不代表同一构建。回退时先退出账号簿，再从对应备份目录恢复程序。
+1. 先用 `./tools/dev.ps1 -Task Status` 看安装哈希、上次交付快照、当前产品源码是否匹配和需核对的文件。磁盘程序可能已更新，正在运行的进程仍加载上一版。到「设置 → 应用更新」核对构建号（启动时 SHA-256 前 12 位）。同版本号不能代替这一步。
+2. 用 `git worktree list` 和各工作树的 `git status --short --branch` 核对并行开发，包含未跟踪的新文件。将本轮要交付的改动整合至主工作区，记录暂缓的分支、功能、冲突及测试。脚本不会自动合并其他工作树。运行 `./tools/dev.ps1 -Task Check`、`node --test tools/*.test.mjs` 和 `./tools/client-delivery-test.ps1`（后者需要已有构建）。
+3. 主工作区 main 的 `./tools/dev.ps1 -Task Build` 持有安装目录的独占文件句柄。源码快照覆盖 src、src-tauri、tools、.cargo 及前端构建入口与配置，包含 Git 未忽略的新文件，不改变真实暂存区。首次交付、缺少记录、历史不连续或上次未提交文件有变化时，先检查提示中的差异。可用 `git diff 上次快照 当前快照 -- src src-tauri tools` 核对，确认已保留需要的改动后，使用本次提示的 `-ReviewedDelta` 值重跑。不要自动填入该值。该值绑定安装文件和两次快照。
+4. 程序与加载器复制到独立候选目录，顺序跑 Team、CodexSafety、Fingerprint、Update、Editor、Compact、Cluster，默认跳过真实剪贴板。每个场景校验运行中的完整程序哈希。测试后重新核对源码和安装文件，备份到 `backup-before-local-*`，替换后再次核对。`.qa/client-delivery` 保存以程序哈希命名的本机记录和可回放的源码补丁，清理测试数据时保留。回退须先正常退出并核对原始备份。
+5. 仅验收时使用 `Build -SkipDeploy` 和 `Smoke -SkipClipboard`，不替换、不重启。记录候选程序和已安装程序各自的哈希、运行状态、覆盖及未覆盖场景。若使用旧分支脚本、手动复制、应用内更新，文件锁无法保证这些操作也遵守交付流程，须重新核对。验收只对当时的程序和源码有效。
 
 仅需要构建产物时运行 `./tools/dev.ps1 -Task Build -SkipDeploy`。未配置本机路径时，Build 只生成产物。Build 和 Smoke 都支持通过 `CARGO_TARGET_DIR` 指向独立的 Cargo 构建目录。
 
@@ -100,7 +104,7 @@ node tools/edge-email-smoke.mjs
 
 脚本按毫秒输出耗时。`handoff` 从启动 PowerShell 到请求打开新窗口，`form` 从该请求到本地表单收到邮箱，`total` 覆盖两段。性能对比建议在同一台机器连续运行三次，取 `total` 的中位数。这些耗时不包含真实网络授权、验证码和额度查询。
 
-`DefaultLogs` 验证从模拟的默认 Codex 目录导入。 `LivePrice` 访问 PriceAI 官方数据源，需要联网。`codex-login-smoke.ps1`、旧 Offline 和 Compact 中涉及独立 CLI 的断言仅适用于历史构建。旧版升级回归脚本 `windows-smoke.ps1` 和 `quota-smoke.ps1` 需额外提供相应的历史可执行文件。
+`DefaultLogs` 验证从模拟的默认 Codex 目录导入。 `LivePrice` 访问 PriceAI 官方数据源，需要联网。`codex-login-smoke.ps1`、旧 Offline 中涉及独立 CLI 的断言仅适用于历史构建。旧版升级回归脚本 `windows-smoke.ps1` 和 `quota-smoke.ps1` 需额外提供相应的历史可执行文件。
 
 `Team` 在页面内模拟授权与额度响应，用 `tools/team-mock.mjs` 启动本地 HTTP 模拟团队服务器（端口为 `-Port + 1`），用模拟账号验证旧配置隔离、工牌翻面、个人绑定和配对确认。检查本机资料未被覆盖、后台未请求密文、个人操作未上报标记或额度。
 
