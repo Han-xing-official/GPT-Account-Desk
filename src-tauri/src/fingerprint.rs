@@ -236,16 +236,18 @@ fn parse_json_output(stdout: &str) -> Result<Value, String> {
         .map_err(|_| "无法解析 Dubias 返回结果。".to_string())
 }
 
+const LOGIN_REQUIRED: &str = "本次指纹测试使用的登录已失效。请为这个账号重新授权 Codex 后再试。";
+
 fn diagnostic(value: &str) -> String {
     let lower = value.to_ascii_lowercase();
-    if lower.contains("not logged in") || lower.contains("login did not make it") {
-        return "Codex 未能读取本次测试授权。请先刷新账号额度，核对登录状态后重试。".into();
-    }
-    if lower.contains("401 unauthorized")
+    if lower.contains("not logged in")
+        || lower.contains("login did not make it")
+        || lower.contains("401 unauthorized")
+        || lower.contains("refresh token was revoked")
         || lower.contains("token_revoked")
         || lower.contains("refresh_token_reused")
     {
-        return "Codex 拒绝了测试授权（401）。请检查对应账号的登录状态，必要时重新授权。".into();
+        return LOGIN_REQUIRED.into();
     }
     if lower.contains("access_token")
         || lower.contains("refresh_token")
@@ -656,12 +658,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn revoked_session_has_one_actionable_message() {
+        for error in [
+            "401 Unauthorized",
+            "refresh_token_reused",
+            "Your refresh token was revoked. Please log out and sign in again.",
+        ] {
+            assert_eq!(diagnostic(error), LOGIN_REQUIRED);
+        }
+    }
+
+    #[test]
     fn mixed_sample_errors_report_auth_before_noise() {
         let error="codex exec exited with status 1. Codex CLI returned no final agent message. Error: Not logged in. Run codex login";
         let item = serde_json::json!({"rounds":[{"samples":[{"error":error},{"error":error}]}]});
         let outcome = failure_from_json(&item, "fixture", "low", "fallback".into());
         assert_eq!(outcome.status, "failed");
-        assert!(outcome.reason.unwrap().contains("测试授权"));
+        assert_eq!(outcome.reason.unwrap(), LOGIN_REQUIRED);
         assert!(!diagnostic("Bearer secret").contains("secret"));
     }
 
