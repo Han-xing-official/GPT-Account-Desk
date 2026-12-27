@@ -50,7 +50,7 @@ export function useCardGesture(mount: RefObject<HTMLDivElement | null>, accountI
     const press: Press = {
       id:event.pointerId, startX:event.clientX, startY:event.clientY, x:event.clientX, y:event.clientY,
       timer:0, held:false, moved:false,
-      chip:event.target instanceof Element && !!event.target.closest('.card-chip[title]'),
+      chip:event.target instanceof Element && !!event.target.closest('.card-chip[data-hint]'),
     };
     current.current = press;
     event.currentTarget.setPointerCapture(press.id);

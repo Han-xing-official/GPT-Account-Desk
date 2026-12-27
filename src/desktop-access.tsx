@@ -15,8 +15,8 @@ type Access = {
 type Action = 'authorize' | 'switch' | 'instance' | 'forget' | 'forgetInstance' | 'revoke';
 type Step = {attempt:string; stage:string};
 
-export function SwitchPrompt({target, generation, dismiss, confirm, perform, switched, direct, updated, recordStatus, failed}: {
-  target: Account; generation:number; dismiss: () => void; confirm: (acknowledged: boolean) => void;
+export function SwitchPrompt({hidden,minimize,target, generation, dismiss, confirm, perform, switched, direct, updated, recordStatus, failed}: {
+  hidden:boolean; minimize:()=>void; target: Account; generation:number; dismiss: () => void; confirm: (acknowledged: boolean) => void;
   recordStatus:RecordStatus;
   perform: (key:string, action:()=>Promise<DesktopReply>)=>Promise<DesktopReply|undefined>;
   failed?:()=>void;
@@ -31,6 +31,7 @@ export function SwitchPrompt({target, generation, dismiss, confirm, perform, swi
   const [error,setError] = useState('');
   const [forget,setForget] = useState<'forget'|'forgetInstance'|'revoke'|undefined>(direct==='revoke'?'revoke':undefined);
   const [submitted,setSubmitted]=useState(false);
+  const [authorizing,setAuthorizing]=useState(false);
   const [working,setWorking] = useState(false);
   const [revoked,setRevoked] = useState(false);
   const started=useRef(false);
@@ -72,18 +73,18 @@ export function SwitchPrompt({target, generation, dismiss, confirm, perform, swi
     if (attempt.current || submitted) return;
     const id=crypto.randomUUID();
     attempt.current=id;
-    setSteps([]);setWorking(true); setProgress('检查账号与设备权限'); setError(''); setMessage(''); setForget(undefined);
+    setAuthorizing(action==='authorize');setSteps([]);setWorking(true); setProgress('检查账号与设备权限'); setError(''); setMessage(''); setForget(undefined);
     let unlisten: (()=>void)|undefined;
     try {
       let rechecked=false,reconnected=false;
       unlisten=await listen<Step>('desktop-step',({payload})=>{if(payload.attempt===id){
-        if(payload.stage==='等待窗口就绪，正在复核')rechecked=true;
-        if(payload.stage==='连接中断，正在重新核对身份')reconnected=true;
+        if(payload.stage==='等待窗口就绪，正在复核'||payload.stage==='窗口尚未就绪，正在重新检测')rechecked=true;
+        if(payload.stage==='在线核对暂时中断，正在重试')reconnected=true;
         setProgress(payload.stage);
         setSteps(old=>old.at(-1)===payload.stage?old:[...old,payload.stage]);
       }});
       if (!mounted.current) return;
-      const result=await perform('switch-desktop',()=>invoke<DesktopReply>('quick_desktop',{request:{
+      const result=await perform(action==='authorize'?'authorize':'switch-desktop',()=>invoke<DesktopReply>('quick_desktop',{request:{
         action, id:target.id, editVersion:target.editVersion, vaultGeneration:generation,
         waitForIdle:wait, automatic, attempt:id
       }}));
@@ -127,6 +128,7 @@ export function SwitchPrompt({target, generation, dismiss, confirm, perform, swi
   const source=access?.outgoing;
   const sourceIssue=!revoking&&!needsAuth&&source?.issue;
   const switching=!!(access?.supported && !needsAuth && !access.current);
+  if(hidden)return null;
   return <Modal title={submitted?'切换结果待核对':revoking||revoked?'解除本机授权':switching?'确认切换 Codex 账号':'自动切换 Codex 账号'} variant="desktop-access" close={()=>void cancel()}
     onPresent={dialog=>{dialog.querySelector<HTMLButtonElement>('[data-cancel]')?.focus(); return undefined;}}>
     <div className="modal-body">
@@ -147,7 +149,7 @@ export function SwitchPrompt({target, generation, dismiss, confirm, perform, swi
       <section className="da-card">
         <div className="da-title"><ShieldCheck size={16}/> 本机桌面授权 <span>{!access?'读取中…':ready?state:canRevoke?'待核对':state}</span></div>
         {incompatible && <p>当前存储方式不支持快速切换。如使用系统钥匙串，请在 Codex 客户端退出登录。</p>}
-        {!revoking && !incompatible && !sourceIssue && <p>{needsAuth?'在无痕窗口完成一次授权，临时登录进程会自动退出。当前桌面不变。':
+        {!revoking && !incompatible && !sourceIssue && <p>{needsAuth?'在浏览器中完成一次授权。当前桌面登录不变。':
           access?.current?'已在默认客户端登录。可直接打开并核对账号。':
           '切换会重启默认客户端。请先确认其他窗口和后台任务可以中断。'}</p>}
         {!revoking && access?.instance && !access.saved && !access.current && <p>切换会关闭此独立实例，并将其授权转到默认窗口。</p>}
@@ -158,7 +160,7 @@ export function SwitchPrompt({target, generation, dismiss, confirm, perform, swi
       </section>
       {revoking && canRevoke && <div role="alert" className="da-card">
         <strong>解除该账号的本机桌面授权？</strong>
-        <p>请先保存任务。将尝试退出该账号的默认窗口和独立实例，删除对应登录文件和换号缓存。保留会话记录、独立 CLI 连接和其他设备的登录。</p>
+        <p>请先保存任务。将尝试退出该账号的默认窗口和独立实例，删除对应登录文件和换号缓存。保留会话记录和其他设备的登录。</p>
         <div className="da-actions">
           <Button onClick={()=>setForget(undefined)}>返回</Button>
           <Button kind="danger" onClick={()=>start('revoke')}>确认解除</Button>
@@ -203,6 +205,7 @@ export function SwitchPrompt({target, generation, dismiss, confirm, perform, swi
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
     <div className="modal-footer">
+      {working && authorizing && <Button onClick={minimize}>转到后台</Button>}
       <Button data-cancel="true" onClick={()=>void cancel()}>{working?'取消操作':revoked||submitted?'关闭':'取消'}</Button>
       {!working && !revoked && !revoking && !submitted && <Button kind="primary" disabled={!!blocked||!access?.supported||!!forget||!!sourceIssue} onClick={()=>start(needsAuth?'authorize':'switch')}>
         {!access?'读取中…':needsAuth?(access.saved||access.current||access.instance?'重新授权':'授权 Codex'):access.current?'打开 Codex':'确认切换'}

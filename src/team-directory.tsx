@@ -373,7 +373,7 @@ export function TeamDirectory({
                   <span className="crew-id">
                     <Avatar member={m} />
                     <span>
-                      <b title={name(m.id)}>
+                      <b data-hint={name(m.id)}>
                         {name(m.id)}
                         {mine(m)}
                       </b>
@@ -389,7 +389,7 @@ export function TeamDirectory({
                   type="button"
                   className="crew-person-more"
                   aria-label="查看成员详情"
-                  title="查看成员详情与设备"
+                  data-hint="查看成员详情与设备"
                   onClick={() => openMember(m.id)}
                 >
                   <MoreHorizontal size={15} />
@@ -733,7 +733,7 @@ export function TeamDirectory({
                           <QuotaBarsMini quota={row.latest?.quota} now={now} />
 
                           <span className="crew-meta">
-                            <span title={meta}>
+                            <span data-hint={meta}>
                               {by === 'author' ? (
                                 <UserRound size={12} />
                               ) : relayed ? (
@@ -744,7 +744,7 @@ export function TeamDirectory({
                             {(entry.tag || pending.has(id) || entry.level < 3 || !row.hasSecret) && (
                               <span className="crew-flags">
                                 {entry.tag && (
-                                  <span className="crew-tag-pill" title="团队标记（云端同步给所有成员）">
+                                  <span className="crew-tag-pill" data-hint="团队标记（云端同步给所有成员）">
                                     <Tag size={10} /> {entry.tag}
                                   </span>
                                 )}

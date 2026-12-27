@@ -46,7 +46,7 @@ export function AccountValueView({accounts, now, refreshing, refreshDisabled, on
     <ChevronRight size={16}/>
   </Button>;
   const identity = (account: Account) => <><strong>{account.number}</strong>
-    <small className="value-email" title={account.email}>{account.email}</small></>;
+    <small className="value-email" data-hint={account.email}>{account.email}</small></>;
   const states = [
     {key: 'pending', label: '待核验'},
     {key: 'blocked', label: '暂不可用'},

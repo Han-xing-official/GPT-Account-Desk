@@ -23,9 +23,10 @@ body:has(.compact-pass) {min-width:0; margin:0; overflow:hidden; background:#101
 .compact-identity:hover .compact-expand {background:#324d65;}
 .compact-quota {display:grid; align-content:center; min-height:0; border-block:1px solid #b5d3e024; overflow:auto;}
 .compact-quota .quota-meter {gap:4px; padding:4px 0; color:#d7e6ed;}
-.compact-quota .quota-line {grid-template-columns:23px minmax(20px,1fr) 40px; gap:8px;}
+.compact-quota .quota-line {grid-template-columns:48px minmax(20px,1fr) 44px; gap:8px;}
 .compact-quota .quota-duration,.compact-quota .quota-line strong {color:#e0ecf3; font:600 11px var(--mono); width:auto;}
 .compact-quota .quota-line strong {text-align:right;}
+.compact-quota .skydive-shared,.card-reverse .skydive-shared {color:inherit;}
 .compact-quota .quota-line progress {height:4px;}
 .compact-quota .quota-line progress::-webkit-progress-bar {background:#35485b;}
 .compact-quota .quota-line progress::-webkit-progress-value {background:#84d9d1;}

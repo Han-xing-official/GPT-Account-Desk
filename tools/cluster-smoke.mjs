@@ -44,6 +44,16 @@ export async function verify(page, screenshot, master) {
       0,
     );
     await screenshot('cluster.png');
+    const hint=board.getByRole('tooltip');
+    await board.locator('[data-do=auto]').first().hover();
+    await hint.filter({hasText:'整理布局'}).waitFor({timeout:3000});
+    await orb.locator('.orb-core').hover();
+    await hint.filter({hasText:'最近核验'}).waitFor({timeout:3000});
+    assert.equal(await hint.count(),1);
+    assert.match(await hint.textContent(),/GPT-001.*每周剩余/);
+    await screenshot('cluster-hint.png');
+    await page.keyboard.press('Escape');
+    await hint.waitFor({state:'hidden',timeout:1000});
     const before = await view();
     await orb.locator('.orb-core').click({ force: true });
     await board.locator('.trayin').waitFor();

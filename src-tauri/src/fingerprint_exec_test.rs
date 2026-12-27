@@ -1,16 +1,15 @@
-//! Exercise the pinned Dubias package and installed native Codex with a synthetic
-//! file-backed login. All Responses traffic must reach the loopback fixture.
+//! The scoring worker receives synthetic samples only. No local login or cloud service.
 use super::*;
-use crate::{codex_proxy::Mode, quick_switch::FingerprintHome};
+use crate::codex_proxy::Mode;
 use serde_json::json;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[tokio::test]
-#[ignore = "requires npm registry, Node.js and a native codex.exe on PATH"]
-async fn desktop_only_exec() {
-    let exe = crate::codex::executable_from_path().expect("native codex.exe");
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.qa");
+#[ignore = "requires npm registry and Node.js"]
+async fn authorized_detector_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let runtime = Runtime::install(Mode::Auto).await.unwrap();
     let jwt = |data: Value| {
         format!(
@@ -23,8 +22,6 @@ async fn desktop_only_exec() {
     let mut access = claims.clone();
     access["sub"] = json!("user-mock");
     let raw = json!({"auth_mode":"chatgpt","tokens":{"id_token":jwt(claims),"access_token":jwt(access),"account_id":"workspace","refresh_token":"fixture-never-export"}});
-    let test = FingerprintHome::create(raw.to_string().as_bytes(), &base).unwrap();
-    let dir = test.path().to_owned();
     let mut mock = tokio::process::Command::new("node.exe")
         .arg("-e")
         .arg(include_str!("../../tools/fingerprint-loopback.cjs"))
@@ -46,39 +43,22 @@ async fn desktop_only_exec() {
         .parse()
         .unwrap();
     let url = format!("http://127.0.0.1:{port}");
-    let config = dir.join("config.toml");
-    let initial = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
-        &config,
-        format!(
-            r#"{initial}
-chatgpt_base_url = "{url}/backend-api"
-model_provider = "fixture"
-[model_providers.fixture]
-name = "QA"
-wire_api = "responses"
-base_url = "{url}/v1"
-requires_openai_auth = true
-[features]
-apps = false
-plugins = false
-"#
-        ),
-    )
-    .unwrap();
     let model = "gpt-6.2-sol";
     let effort = "low";
-    let mut command = sample_command(&runtime, &exe, &dir, Mode::Off, model, effort).unwrap();
-    for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
-        command.env(key, "http://127.0.0.1:1");
-    }
-    command
-        .env("NO_PROXY", "localhost,127.0.0.1")
-        .env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{url}/refresh"));
-    let output = tokio::time::timeout(Duration::from_secs(55), runtime::run(command))
-        .await
-        .unwrap()
-        .unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(55),
+        detect(
+            &runtime,
+            Mode::Off,
+            raw.to_string().as_bytes(),
+            model,
+            effort,
+            &format!("{url}/v1/responses"),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let record = evaluate_output(&output, model, effort);
     mock.kill().await.unwrap();
     assert_eq!(record.status, "ok", "{:?}", record.reason);
@@ -87,6 +67,5 @@ plugins = false
         std::fs::read_to_string(dir.join("requests")).unwrap(),
         "xxx"
     );
-    drop(test);
     assert!(!dir.join("auth.json").exists());
 }

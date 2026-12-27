@@ -23,7 +23,6 @@ export type Availability = keyof typeof availabilityLabels;
 export type StatusFilter = keyof typeof statusFilterLabels;
 export type Rebind = keyof typeof rebindLabels;
 export type TwoFactor = keyof typeof factorLabels;
-export type LoginStage = 'starting' | 'automating' | 'waiting' | 'manual' | 'finishing' | 'cancelling' | 'committing';
 export type ConnectionState = keyof typeof connectionLabels;
 
 export type QuotaStatus = 'available' | 'limitReached' | 'workspaceLimited' | 'unknown';
@@ -34,7 +33,15 @@ export interface QuotaWindow {
   resetsAt: number | null;
 }
 
+export type SkydiveQuota = {kind: 'shared'} | {
+  kind: 'separate';
+  windows: QuotaWindow[];
+  trial: boolean;
+  willReset: boolean | null;
+};
+
 export interface Quota {
+  skydive?: SkydiveQuota;
   windows: QuotaWindow[];
   resetCards: number | null;
   cardsCheckedAt?: number;
@@ -44,6 +51,7 @@ export interface Quota {
 }
 
 export interface Observation {
+  verifiedBy?: string;
   state: ConnectionState;
   checkedAt: number;
   lastSuccessAt: number | null;
@@ -262,6 +270,8 @@ export type FingerprintJob = {
 export interface Account {
   archivedAt?: number | null;
   archiveReason?: string | null;
+  archiveScope?: 'team' | 'readOnly';
+  teamArchived?: boolean;
   pendingEmail?:string;
   numberLocked?:boolean;
   deleteLocked?:boolean;
@@ -270,7 +280,8 @@ export interface Account {
   deviceReading?:Reading & {name:string};
   monitor?:{device:string|null;mine:boolean;name:string|null;until:number|null};
   monitorPaused?:boolean;
-  monitorHint?:string;
+  monitorStatus?: string;
+  nextCheck?: string;
 
   id: string;
   editVersion?: string;
@@ -298,7 +309,6 @@ export interface Account {
   observed: Observation | null;
   observedOnDesktop?: boolean;
   desktopCurrent?:boolean;
-  cliNeedsLogin?: boolean;
   desktopRevokePending?:boolean;
   subscriptionCheckedAt?:number;
   subscriptionDevice?:string;
@@ -314,7 +324,7 @@ export interface Account {
   fingerprintHistory?: FingerprintRecord[] | null;
 }
 
-export type AccountInput = Omit<Account, 'id' | 'updatedAt' | 'hasPassword' | 'hasTotp' | 'observed' | 'linkedEmail' | 'linkProfile' | 'quotaHistory' | 'quotaConsumption' | 'reviewConfirmed' | 'unavailableSince' | 'fingerprint' | 'fingerprintHistory' | 'archivedAt' | 'archiveReason'> & {
+export type AccountInput = Omit<Account, 'id' | 'updatedAt' | 'hasPassword' | 'hasTotp' | 'observed' | 'linkedEmail' | 'linkProfile' | 'quotaHistory' | 'quotaConsumption' | 'reviewConfirmed' | 'unavailableSince' | 'fingerprint' | 'fingerprintHistory' | 'archivedAt' | 'archiveReason' | 'archiveScope' | 'teamArchived'> & {
   id: string | null;
   password?: string;
   totp?: string;
@@ -374,7 +384,6 @@ export interface Unlocked {
   accountFilters: AccountFilters;
   team: TeamView;
   devices?:DeviceState|null;
-  codexPath: string | null;
   proxyReport: {
     source: 'process' | 'user' | 'system' | 'off';
     process: string[]; user: string[] | null; system?: string[] | null; effective: string[] | null;
@@ -486,7 +495,7 @@ const additionalPlans: Record<string, {label: string; group: Plan}> = {
 
 // Older builds could materialize the losing edit as a personal record.
 // A tag can also be user-created, so this is a display hint only.
-export function legacyConflictPeer(row: Account, book: Unlocked): Pick<Account, 'number' | 'archivedAt'> | null {
+export function legacyConflictPeer(row: Account, book: Unlocked): Pick<Account, 'number' | 'archivedAt' | 'teamArchived'> | null {
   const space = book.devices;
   if (!space?.enabled || space.suspended || !space.accounts || space.accounts[row.id]
       || !row.tags.includes('同步冲突') || !row.email.trim()) return null;
@@ -495,15 +504,13 @@ export function legacyConflictPeer(row: Account, book: Unlocked): Pick<Account, 
   const peers = book.accounts.filter(other => other.id !== row.id && space.accounts[other.id]
     && other.email.trim().toLowerCase() === email);
   if (peers.length !== 1 || peers[0].pendingEmail) return null;
-  const {number, archivedAt} = peers[0];
-  return {number, archivedAt};
+  const {number, archivedAt, teamArchived} = peers[0];
+  return {number, archivedAt, teamArchived};
 }
 
 export function connectionState(account: Account): ConnectionState | undefined {
   if (!account.observed) return;
-  if (account.cliNeedsLogin && account.observedOnDesktop && account.observed.state === 'connected'
-    && account.observed.email?.toLowerCase() === account.email.toLowerCase()) return 'connected';
-  return account.linkedEmail && account.email.toLowerCase() !== account.linkedEmail.toLowerCase()
+  return account.observed.email && account.email.toLowerCase() !== account.observed.email.toLowerCase()
     ? 'identityMismatch' : account.observed.state;
 }
 
@@ -557,16 +564,21 @@ export function monitorPlan(row:Account, book:Unlocked, now:number, foreground=f
   const quota=displayObservation(row,now)?.quota;
   const resets=quota?.windows.filter(w=>w.usedPercent>=100 && (w.resetsAt??0)>last).map(w=>w.resetsAt!)??[];
   const delay=local?60:settings.smartMonitor&&idle?900:300;
+  const sky=quota?.skydive;
+  const skydiveActive=sky?.kind==='separate' && sky.windows.some(w=>
+    w.usedPercent<100 && !windowEnded(w.resetsAt,now));
+  if(resets.length && sky?.kind==='separate' && sky.willReset!==false) {
+    for(const w of sky.windows) if(w.resetsAt && w.resetsAt>last) resets.push(w.resetsAt);
+  }
   const due=settings.smartMonitor && resets.length
-    ? Math.max(last+60,Math.min(...resets)-60) : last+delay;
-  const status=shared && active ? '监控设备　'+(grant?.name??'团队设备')+(grant?.mine?'（本机）':'')
+    ? Math.min(skydiveActive ? last+delay : Infinity, Math.max(last+60,Math.min(...resets)-60)) : last+delay;
+  const monitorStatus=shared && active ? (grant?.name??'团队设备')+(grant?.mine?'（本机）':'')
     : row.monitorPaused ? '授权核验未通过，后台监控暂停'
     : shared ? '等待团队分配监控设备'
-    : enabled && (local || row.desktopSaved || row.instanceReady) ? '监控设备　本机' : '';
-  const next=canPoll && (local||row.desktopSaved||row.instanceReady)
-    ? (due>now?'预计下次检查　'+formatDate(due,true):'等待后台检查'):'';
-  const hint=status?[status, last && '最近核验　'+formatDate(last,true),next].filter(Boolean).join('\n'):'';
-  return {canPoll,due,hint};
+    : enabled && (local || row.desktopSaved || row.instanceReady) ? '本机' : '';
+  const nextCheck=canPoll && (local||row.desktopSaved||row.instanceReady)
+    ? (due>now ? formatDate(due,true) : '等待后台检查') : '';
+  return {canPoll,due,monitorStatus,nextCheck};
 }
 
 // Synced measurements are for display only. They never imply a local login.
@@ -585,7 +597,7 @@ export function displayObservation(account:Account,time=Math.floor(Date.now()/10
   if(local && (local.onlineVerifiedAt??0)>=other.at)return withCardInventory(local, other.quota, other.at);
   if(local && local.state!=='connected' && !recovered(account,time))return local;
   const remote:Observation = {state:'connected',checkedAt:other.at,onlineVerifiedAt:other.at,lastSuccessAt:null,email:null,plan:account.plan,
-    detail:other.name+' 核验',quota:other.quota};
+    detail:other.name+' 核验',verifiedBy:other.name,quota:other.quota};
   return local ? withCardInventory(remote, local.quota, local.onlineVerifiedAt) : remote;
 }
 

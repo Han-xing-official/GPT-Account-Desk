@@ -30,7 +30,7 @@ export function AccountAvatar({account}: {account: Account}) {
     return drawWhenVisible(element, () => drawContours(element, account.id));
   }, [account.id, palette, hasResetCards]);
 
-  return <span className={`avatar ${palette}`} data-reset-cards={hasResetCards || undefined} title={hasResetCards ? '已记录重置卡' : undefined} aria-hidden="true">
+  return <span className={`avatar ${palette}`} data-reset-cards={hasResetCards || undefined} data-hint={hasResetCards ? '已记录重置卡' : undefined} aria-hidden="true">
     <canvas ref={canvas} width={contourSize} height={contourSize}/>
   </span>;
 }

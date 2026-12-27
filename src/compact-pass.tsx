@@ -9,14 +9,14 @@ import './compact-pass.css';
 
 type Props = {
   accounts: Account[]; now: number; selectedId: string; select: (id: string) => void;
-  cliReady:boolean; locked: boolean; refreshing: boolean; refresh?: (id: string) => void; expand: () => void; error?: string;
+  locked: boolean; refreshing: boolean; refresh?: (id: string) => void; expand: () => void; error?: string;
 };
 
-export function CompactPass({accounts, now, selectedId, select, locked, refreshing, refresh, expand, error, cliReady}: Props) {
+export function CompactPass({accounts, now, selectedId, select, locked, refreshing, refresh, expand, error}: Props) {
   const {ordered, index, account, awaitingScore} = usePassDeck(accounts, now, selectedId, refreshing);
   const local = useContext(LocalAccount);
   const canRefresh = !!account && !isManuallyUnavailable(account) && !account.pendingDisconnect && !account.pendingEmail &&
-    (!!account.desktopSaved || !!account.instanceReady || account.id === local || (!!account.linkProfile && cliReady));
+    (!!account.desktopSaved || !!account.instanceReady || account.id === local || !!account.desktopCurrent);
   const observation = account && displayObservation(account, now);
   const verified = observation?.onlineVerifiedAt;
   const stale = observation && quotaStale(observation, now);
@@ -34,32 +34,32 @@ export function CompactPass({accounts, now, selectedId, select, locked, refreshi
       turn(event.key === 'ArrowRight' ? 1 : -1);
     }
   }}>
-    <header className="compact-grip" data-tauri-drag-region title="拖动置顶账号卡">
+    <header className="compact-grip" data-tauri-drag-region data-hint="拖动置顶账号卡">
       <span><ProductMark size={15}/> ACCOUNT DESK</span>
       <GripHorizontal size={18}/>
       <span className="compact-plan">{account ? plans[planGroup(account)] : 'Codex'}</span>
     </header>
-    <button className="compact-identity" type="button" onClick={expand} aria-label="返回完整工作台" title="返回完整工作台">
+    <button className="compact-identity" type="button" onClick={expand} aria-label="返回完整工作台" data-hint="返回完整工作台">
       <PassLight seed={account?.id ?? 'workspace'}/>
       <strong>{account?.number ?? (locked ? '账号库已锁定' : awaitingScore ? '正在评分…' : '暂无账号')}</strong>
       <small>{account?.email || (locked ? '打开工作台解锁' : '打开完整工作台')}</small>
       <span className="compact-expand">{locked ? <LockKeyhole size={15}/> : <ArrowUpRight size={17}/>}</span>
     </button>
     <section className="compact-quota" aria-label="账号额度">
-      {account && !isManuallyUnavailable(account) && observation?.quota?.windows.length
+      {account && !isManuallyUnavailable(account) && (observation?.quota?.windows.length || observation?.quota?.skydive?.kind === 'separate')
         ? <QuotaMeter account={account} now={now} compact dashboard/>
         : <span className="compact-empty">{locked ? '解锁后显示额度' : account && isManuallyUnavailable(account) ? (account.availability==='frozen'?'冻结中':'账号已停用')
           : observation?.state === 'reauth' ? '需重新登录以读取额度' : !observation && account ? '暂无已核验额度' : '暂无额度数据'}</span>}
     </section>
     <footer className="compact-foot">
       <button className="compact-status" type="button" data-fresh={!!verified && !stale} aria-label="刷新当前账号额度"
-        disabled={!canRefresh || account?.observed?.state === 'reauth' || !refresh || refreshing} onClick={() => account && refresh?.(account.id)} title={!canRefresh ? "返回完整工作台，连接 Codex 或检测本机登录" : "刷新当前账号额度"}>
+        disabled={!canRefresh || !refresh || refreshing} onClick={() => account && refresh?.(account.id)} data-hint={!canRefresh ? "返回完整工作台，授权账号或检测本机登录" : "刷新当前账号额度"}>
         <RefreshCw className={refreshing ? 'spin' : undefined} size={11}/>{error || (locked ? '已锁定' : account ? status : '等待账号')}
       </button>
       <div className="compact-pager">
-        <button type="button" onClick={()=>turn(-1)} disabled={!canTurn} aria-label="上一张账号卡"><ChevronLeft size={16}/></button>
+        <button type="button" onClick={()=>turn(-1)} disabled={!canTurn} aria-label="上一张账号卡" data-hint="上一张账号卡"><ChevronLeft size={16}/></button>
         <output aria-label="账号卡序号">{account ? index+1 : 0} / {ordered.length}</output>
-        <button type="button" onClick={()=>turn(1)} disabled={!canTurn} aria-label="下一张账号卡"><ChevronRight size={16}/></button>
+        <button type="button" onClick={()=>turn(1)} disabled={!canTurn} aria-label="下一张账号卡" data-hint="下一张账号卡"><ChevronRight size={16}/></button>
       </div>
     </footer>
   </main>;

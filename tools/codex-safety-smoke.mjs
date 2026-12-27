@@ -233,7 +233,7 @@ export async function verify(page,data,master) {
   const quick = button('快捷切换账号');
   await quick.waitFor();
   assert(await quick.isDisabled());
-  assert.match(await quick.getAttribute('title'),/已停用/);
+  assert.match(await quick.getAttribute('aria-description'),/已停用/);
   assert.equal(await prompt.count(),0);
   await button('账号枢纽').click();
   await button('查看 GPT-005 详情').click();

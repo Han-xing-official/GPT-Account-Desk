@@ -59,7 +59,7 @@ export function usePassDeck(accounts: Account[], now: number, selectedId: string
 }
 
 function RecommendationStamp() {
-  return <span className="pass-stamp" title="高使用价值账号" aria-label="推荐账号"><Star size={11} fill="currentColor"/>推荐</span>;
+  return <span className="pass-stamp" data-hint="高使用价值账号" aria-label="推荐账号"><Star size={11} fill="currentColor"/>推荐</span>;
 }
 
 function CardFront({account, recommended, pending, details}: {account?: Account; recommended: boolean; pending?: boolean; details?: boolean}) {
@@ -69,7 +69,7 @@ function CardFront({account, recommended, pending, details}: {account?: Account;
       {recommended && <RecommendationStamp/>}
     </span>
     <span className="pass-word">Codex</span>
-    <span className="card-chip" aria-hidden="true" title={details ? "点击芯片查看账号详情" : undefined}>
+    <span className="card-chip" aria-hidden="true" data-hint={details ? "点击芯片查看账号详情" : undefined}>
       <svg viewBox="0 0 46 35" fill="none" stroke="currentColor">
         <path d="M0 10H14L17 7H29L32 10H46M0 25H14L17 28H29L32 25H46M14 10V25M32 10V25M0 17.5H14M32 17.5H46M19 0V7M27 28V35"/>
       </svg>
@@ -85,7 +85,7 @@ function CardFront({account, recommended, pending, details}: {account?: Account;
 function CardBack({account, now, score, empty}: {account?: Account; now: number; score: string; empty?: string}) {
   return <>
     <span className="card-back-id"><Fingerprint size={24}/><strong>{account?.number ?? 'Codex'}</strong>
-      <b className="back-score" title="账号使用价值分">{score}</b></span>
+      <b className="back-score" data-hint="账号使用价值分">{score}</b></span>
     {account ? <QuotaMeter account={account} now={now} compact dashboard/> : <small>{empty}</small>}
   </>;
 }
@@ -111,7 +111,8 @@ export function AccountDeck({accounts = [], now = 0, onOpen, onSwitch, switchBus
   const [departing, setDeparting] = useState<Draw>();
   const score = value?.kind==='ranked' ? Number(value.score.toFixed(1))+' 分' : '待评分';
   const quick = !!(account && onSwitch);
-  const switchDisabled = switchBusy || !!(account && desktopAccessBlock(account));
+  const switchReason = account ? desktopAccessBlock(account) : undefined;
+  const switchDisabled = switchBusy || !!switchReason;
   const openDetails = () => {
     if (account && mount.current) onOpen?.(account.id,mount.current.getBoundingClientRect());
   };
@@ -229,7 +230,8 @@ export function AccountDeck({accounts = [], now = 0, onOpen, onSwitch, switchBus
                 </span>
               </button>
               {account && onSwitch && <button className="pass-switch" type="button" disabled={switchDisabled}
-                inert={!flipped} aria-hidden={!flipped} title={desktopAccessBlock(account) ?? '自动切换 Codex 账号'}
+                inert={!flipped} aria-hidden={!flipped} aria-description={switchReason ?? undefined}
+                data-hint={switchReason ?? '自动切换 Codex 账号'}
                 onClick={()=>onSwitch(account.id)}>快捷切换账号 <ArrowUpRight size={13}/></button>}
             </div>
           </div>
@@ -239,7 +241,7 @@ export function AccountDeck({accounts = [], now = 0, onOpen, onSwitch, switchBus
     <div className="exhibit-controls">
       {account && onOpen && <button type="button" onClick={openDetails}>
         账号详情<ArrowUpRight size={14}/></button>}
-      {onCompact && <button className="compact-entry" type="button" aria-label="进入紧凑模式" title="缩成置顶账号卡" onClick={()=>onCompact(account?.id)}><PictureInPicture2 size={14}/> 紧凑模式</button>}
+      {onCompact && <button className="compact-entry" type="button" aria-label="进入紧凑模式" data-hint="缩成置顶账号卡" onClick={()=>onCompact(account?.id)}><PictureInPicture2 size={14}/> 紧凑模式</button>}
     </div>
   </div>;
 }

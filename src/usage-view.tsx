@@ -171,7 +171,8 @@ export function UsageView({book, busy, cache, connected, addSource, assignSource
         {model && <Button kind="ghost" onClick={() => selectModel('')}>查看所有模型</Button>}</header>
       <div className="mix-ribbon">{tokenMix.map((row,i)=><button key={row.id} type="button"
         style={{flexGrow:row.totals.tokens,backgroundColor:`hsl(${215+i*43} 54% ${42+i%3*9}%)`}}
-        aria-label={'查看 '+row.label+' 用量'} title={row.label+' · '+integer.format(row.totals.tokens)+' Token'}
+        aria-label={'查看 '+row.label+' 用量'} data-hint-heading={row.label}
+        data-hint-rows={JSON.stringify([['Token',integer.format(row.totals.tokens)],['占所选用量',percent.format(row.totals.tokens/(data?.totals.tokens || row.totals.tokens))]])}
         onClick={()=>selectModel(model===row.id?'':row.id)}/>)}</div>
       <div className="mix-legend">{tokenMix.map((row,i)=><button type="button" key={row.id} onClick={()=>selectModel(model===row.id?'':row.id)}>
         <i style={{backgroundColor:`hsl(${215+i*43} 54% ${42+i%3*9}%)`}}/>{row.label} <b>{percent.format(row.totals.tokens/(data?.totals.tokens || row.totals.tokens))}</b>
@@ -214,7 +215,7 @@ export function UsageView({book, busy, cache, connected, addSource, assignSource
         </div>
         <p className="usage-note">默认目录包含当前和已归档的会话，支持 .jsonl 和 .jsonl.zst。按每次请求的五小时和周额度重置时间匹配账号，无法唯一匹配时计入未归属。手动指定只影响所选目录。</p>
         {book.usageManaged.map(source => <div className="usage-source" key={source.folder}>
-          <strong>{name(source.accountId)} · 自动识别</strong><span title={source.folder}>{source.folder}</span>
+          <strong>{name(source.accountId)} · 自动识别</strong><span data-hint={source.folder}>{source.folder}</span>
         </div>)}
         {book.usageSources.map(source => <div className="usage-source" key={source.id}>
           <label className="filter-select"><span className="sr-only">目录归属 {source.folder}</span>
@@ -225,7 +226,7 @@ export function UsageView({book, busy, cache, connected, addSource, assignSource
               <option value="">{source === autoSource ? '默认目录 · 自动归属' : '未归属或混用账号'}</option>
               {book.accounts.map(row => <option value={row.id} key={row.id}>{accountLabel(row)}</option>)}
             </select>
-          </label><span title={source.folder}>{source.folder}</span>
+          </label><span data-hint={source.folder}>{source.folder}</span>
           <Button className="icon-button" aria-label={'移除日志来源 ' + source.folder} disabled={!!busy} onClick={() => void removeSource(source.id)}><X size={15}/></Button>
         </div>)}
       </div>

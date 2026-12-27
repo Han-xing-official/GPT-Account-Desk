@@ -97,7 +97,7 @@ export function QuickImport({busy, close, inspect, commit, updateBatch}: {
           ? <strong>已导入 {batch.ids.length} 条账号{issues.length ? `，跳过 ${issues.length} 条` : ''}。</strong>
           : <strong>可添加 {preview?.count} 条，跳过 {issues.length} 条</strong>}
         {firstNumber && <p className="import-number-summary">当前编号 {firstNumber}{lastNumber && firstNumber !== lastNumber ? ` 至 ${lastNumber}` : ''}</p>}
-        {issues.length > 0 && <ul>{issues.map(issue => <li key={issue.line}>{batch ? <>第 {issue.line} 行 · {issue.reason}</> : <button type="button" title="在原文中选中此行" onClick={()=>selectLine(issue.line)}>第 {issue.line} 行 · {issue.reason}</button>}</li>)}</ul>}
+        {issues.length > 0 && <ul>{issues.map(issue => <li key={issue.line}>{batch ? <>第 {issue.line} 行 · {issue.reason}</> : <button type="button" data-hint="在原文中选中此行" onClick={()=>selectLine(issue.line)}>第 {issue.line} 行 · {issue.reason}</button>}</li>)}</ul>}
       </div>}
       {(batch || !!preview?.count) && <fieldset className="import-batch" disabled={busy}>
         <legend>本批账号设置</legend>

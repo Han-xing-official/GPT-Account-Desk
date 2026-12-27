@@ -42,6 +42,20 @@ git log -1 --oneline
 
 并行任务各用独立的工作树和 Vite 端口。依赖、构建产物和 `.qa` 测试数据保留在各自的工作树内。主仓库中的 `.worktrees` 包含独立的 Git 工作树，清理构建缓存时不要删除该目录。
 
+### 合并、发版和清理前
+
+按[改动清单](CHANGE_CHECKLIST.md)逐项复核。在包含检查工具的工作树根目录运行以下命令。
+
+```powershell
+node tools/change-checklist.mjs --all
+git status --short --branch --untracked-files=all
+git diff --cached --stat
+```
+
+先确认改动归属。同一文件被不同任务修改时逐块核对，单独暂存本任务的部分。提交前检查 `git diff --cached`，提交后用 `git show --stat` 核对范围。查看其他工作树时，在对应目录重复检查 Git 状态和差异。
+
+在包含本轮全部功能的候选分支上运行 `node tools/change-checklist.mjs --check --details`，记录需要复核的文件和有意暂缓的项目。按下文执行行为测试和共享客户端验收。工作树清理前先核对独有提交和未提交文件的保留位置。
+
 ## 运行验证
 
 ```powershell
@@ -52,13 +66,17 @@ git log -1 --oneline
 
 - `Check` 构建前端、检查 Rust 格式并运行 Rust 测试。首次原生构建可能需要数分钟。
 - `Build` 生成 `src-tauri\target\release\account-desk.exe` 和 `WebView2Loader.dll`。运行时两者放在同一目录。
-- `Smoke` 可用 `-SkipClipboard` 跳过系统剪贴板读写。用独立的模拟库启动发布版，覆盖账号详情、改绑标签、重置卡、页面缩放、用量归属、价格区间与库存筛选。截图和测试库位于 `.qa\desktop-*`。同一目录的 `fixture`、`preload`（仅 Team）和 `verify` 分别保留 Node 的 `.stdout.log` 与 `.stderr.log`。失败时按控制台提示查看对应的错误日志，其中保留了断言和堆栈。并行运行时可用 `-Port 19747` 指定独立端口。
+- `Smoke` 依次在隔离库运行 Team、CodexSafety、Fingerprint、Update、Editor、Compact 和 Cluster，支持 `-SkipClipboard` 和独立端口 `-Port`。截图、模拟库和各阶段日志位于 `.qa\desktop-*`。单独运行 `desktop-smoke.ps1` 默认执行 Team。
 
 ### 本机客户端验收
 
-如需把构建交付到已有的便携版客户端，可在当前工作区根目录创建 Git 忽略的 `.env.client.local.json`，只填写现有程序的绝对路径。例如 `{"executable":"D:/Apps/Account Desk/Account Desk.exe"}`。
+共享便携版的 `.env.client.local.json` 仅放在主工作区，格式为 `{"executable":"F:/Apps/Account Desk/Account Desk.exe"}`。旧工作树如有同目标配置，将其改名为 `.env.client.local.json.disabled` 留存。独立工作树运行 `Build -SkipDeploy`，不要把其产物复制到共享安装目录。
 
-配置后，`./tools/dev.ps1 -Task Build` 会先构建，再用隔离的模拟库运行 Team 桌面冒烟。验证通过后，脚本核对构建哈希及 WebView2 加载器，将旧版程序和加载器保存在客户端目录下的 `backup-before-local-*`，再替换主程序。相同构建跳过替换。正在运行的实例需要退出后重开，最小化到托盘的实例可通过托盘菜单退出。脚本不会强制结束进程。回退时先退出账号簿，再从对应备份目录恢复程序。
+1. 先用 `./tools/dev.ps1 -Task Status` 看安装哈希、上次交付快照、当前产品源码是否匹配和需核对的文件。磁盘程序可能已更新，正在运行的进程仍加载上一版。到「设置 → 应用更新」核对构建号（启动时 SHA-256 前 12 位）。同版本号不能代替这一步。
+2. 用 `git worktree list` 和各工作树的 `git status --short --branch` 核对并行开发，包含未跟踪的新文件。将本轮要交付的改动整合至主工作区，记录暂缓的分支、功能、冲突及测试。脚本不会自动合并其他工作树。运行 `./tools/dev.ps1 -Task Check`、`node --test tools/*.test.mjs` 和 `./tools/client-delivery-test.ps1`（后者需要已有构建）。
+3. 主工作区 main 的 `./tools/dev.ps1 -Task Build` 持有安装目录的独占文件句柄。源码快照覆盖 src、src-tauri、tools、.cargo 及前端构建入口与配置，包含 Git 未忽略的新文件，不改变真实暂存区。首次交付、缺少记录、历史不连续或上次未提交文件有变化时，先检查提示中的差异。可用 `git diff 上次快照 当前快照 -- src src-tauri tools` 核对，确认已保留需要的改动后，使用本次提示的 `-ReviewedDelta` 值重跑。不要自动填入该值。该值绑定安装文件和两次快照。
+4. 程序与加载器复制到独立候选目录，顺序跑 Team、CodexSafety、Fingerprint、Update、Editor、Compact、Cluster，默认跳过真实剪贴板。每个场景校验运行中的完整程序哈希。测试后重新核对源码和安装文件，备份到 `backup-before-local-*`，替换后再次核对。`.qa/client-delivery` 保存以程序哈希命名的本机记录和可回放的源码补丁，清理测试数据时保留。回退须先正常退出并核对原始备份。
+5. 仅验收时使用 `Build -SkipDeploy` 和 `Smoke -SkipClipboard`，不替换、不重启。记录候选程序和已安装程序各自的哈希、运行状态、覆盖及未覆盖场景。若使用旧分支脚本、手动复制、应用内更新，文件锁无法保证这些操作也遵守交付流程，须重新核对。验收只对当时的程序和源码有效。
 
 仅需要构建产物时运行 `./tools/dev.ps1 -Task Build -SkipDeploy`。未配置本机路径时，Build 只生成产物。Build 和 Smoke 都支持通过 `CARGO_TARGET_DIR` 指向独立的 Cargo 构建目录。
 
@@ -74,11 +92,12 @@ git log -1 --oneline
 ./tools/desktop-smoke.ps1 -Scenario PerformanceLarge -Port 19752 -SkipClipboard
 node --test tools/cluster-texture.test.mjs
 node tools/cluster-team-test.mjs
+node tools/hints-test.mjs
 ./tools/desktop-smoke.ps1 -Scenario Fingerprint
 ./tools/desktop-smoke.ps1 -Scenario Rebind
 ./tools/update-smoke.ps1
 ./tools/update-smoke.ps1 -SimulateFailure
-./tools/codex-login-smoke.ps1 -Executable src-tauri/target/release/account-desk.exe -Output .qa/login
+./tools/desktop-smoke.ps1 -Scenario CodexSafety -SkipClipboard
 ./tools/desktop-switch-smoke.ps1
 ./tools/switch-guard-test.ps1
 ./tools/desktop-runtime-test.ps1
@@ -86,6 +105,8 @@ node tools/edge-email-smoke.mjs
 ```
 
 `Performance` 用 150 个模拟账号测量卡片与表格勾选、滚动、排序保存和账号集群缩放。`PerformanceLarge` 用 450 个账号执行同样的操作。脚本会把截图和 `performance.json` 写入本次运行的 `.qa/desktop-*`。比较前后版本请在同一台机器上串行运行，保持账号数量、窗口大小和缩放一致。详见[桌面性能验证](PERFORMANCE.md)。
+
+悬停提示由 `src/hints.tsx` 统一控制。简短说明使用 `data-hint`，多字段摘要使用 `data-hint-heading`、`data-hint-rows`（键值对数组的 JSON）和可选的 `data-hint-note`。图标按钮保留可访问名称。提示内容只使用可公开展示的字段，避免写入凭据。`node tools/hints-test.mjs` 使用 Edge 验证键盘焦点、禁用控件、滚动、弹窗、SVG 和集群的 Shadow DOM 切换。
 
 `Cluster` 在模拟库中验证账号球的额度、视角复原、拖入冻结、批测确认范围和锁库后布局恢复。批测在发送前取消。`cluster-team-test.mjs` 使用 Edge 和三台模拟设备验证同图展示、K8 移交确认与 K6 只读范围，命令只记录在测试页面内。测试还会检查收到托盘后再次启动能否恢复同一窗口。集群规则、队列和坐标默认保存在本机加密库，团队归属继续通过现有同步命令变更。
 
@@ -97,9 +118,9 @@ node tools/edge-email-smoke.mjs
 
 脚本按毫秒输出耗时。`handoff` 从启动 PowerShell 到请求打开新窗口，`form` 从该请求到本地表单收到邮箱，`total` 覆盖两段。性能对比建议在同一台机器连续运行三次，取 `total` 的中位数。这些耗时不包含真实网络授权、验证码和额度查询。
 
-`DefaultLogs` 验证从模拟的默认 Codex 目录导入。 `LivePrice` 访问 PriceAI 官方数据源，需要联网。登录取消脚本使用模拟 Codex App Server。旧版升级回归脚本 `windows-smoke.ps1` 和 `quota-smoke.ps1` 需额外提供相应的历史可执行文件。
+`DefaultLogs` 验证从模拟的默认 Codex 目录导入。 `LivePrice` 访问 PriceAI 官方数据源，需要联网。`codex-login-smoke.ps1`、旧 Offline 中涉及独立 CLI 的断言仅适用于历史构建。旧版升级回归脚本 `windows-smoke.ps1` 和 `quota-smoke.ps1` 需额外提供相应的历史可执行文件。
 
-`Team` 用 `tools/team-mock.mjs` 启动本地 HTTP 模拟团队服务器（端口为 `-Port + 1`），用模拟账号验证旧配置隔离、工牌翻面、个人绑定和配对确认。检查本机资料未被覆盖、后台未请求密文、个人操作未上报标记或额度。
+`Team` 在页面内模拟授权与额度响应，用 `tools/team-mock.mjs` 启动本地 HTTP 模拟团队服务器（端口为 `-Port + 1`），用模拟账号验证旧配置隔离、工牌翻面、个人绑定和配对确认。检查本机资料未被覆盖、后台未请求密文、个人操作未上报标记或额度。
 
 `Editor` 验证旧库打开、跨账号标签预设及删除、账号标签移除、UTF-8 字节上限、旧长标签移入备注、键盘和拖动优先级、独立指纹列、窗口缩放、悬浮层、备注位置、改密与换邮历史。双客户端脚本另测管理设备名、团队编号颜色预览、跨设备登录标记与退出后清除、个人编号恢复、团队改号、管理移交和操作设备归属。
 
@@ -107,11 +128,11 @@ node tools/edge-email-smoke.mjs
 
 `Fingerprint` 和 `Rebind` 使用模拟指纹结果和换绑页面响应。前者还会验证无独立 CLI 连接时的指纹入口、订阅来源、日历按钮的天数和颜色边界、无本机授权时展示团队订阅来源、单账号订阅刷新、切换弹窗取消与确认，再检查快捷设置、长按单账号测试、短按取消、整块填色动效、批量测试默认跳过 Free、全选、清空及按勾选清单执行，同时验证打开和关闭账号详情时指纹提示的倒计时保持连续。指纹工具的版本、传递依赖及完整性校验值记录在 `src-tauri/src/fingerprint_runtime/package-lock.json`。实际使用时需要 Node.js 22+ 和随附的 npm，每次启动账号簿后首次运行指纹测试会通过 npm 公共仓库安装锁定依赖。
 
-仅桌面授权的指纹链路另有集成测试。先确保 PATH 中有原生 `codex.exe`、Node.js 和 npm，且能下载锁定的 Dubias 依赖。测试在 `.qa` 下构造缺少 `last_refresh` 的模拟登录，调用真实 Dubias 和 `codex exec`，由本机模拟服务核对三次请求的授权和工作区。它还检查临时文件清理和续期密钥隔离。此测试不使用真实账号，默认 `Check` 跳过它。
+指纹集成测试要求 Node.js 和 npm 能下载锁定的 Dubias 依赖。测试构造模拟授权，使用真实评分库，由本机模拟服务核对 3 次请求的访问令牌、工作区、模型和推理强度。测试不读真实登录、不发起线上模型请求，默认 Check 跳过它。
 
 ```powershell
 . ./tools/rust-env.ps1
-cargo test --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol --locked desktop_only_exec -- --ignored
+cargo test --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol --locked authorized_detector_loopback -- --ignored
 ```
 
 ### Codex 任务与本地操作
@@ -120,15 +141,18 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --features tauri/custo
 
 |操作|保护范围|
 |---|---|
-|删除记录、断开 CLI、清理中断的关联、指纹测试|目标账号。删除关联 CLI 的账号还要检查授权目录是否独占，保留团队权限、待断开和独立实例检查。|
-|批量刷新额度|同一时间运行一批，最多同时检查三个 CLI。启动前逐个占用账号并复核当前关联。忙碌的账号在批量检查时跳过，单独检查时说明原因。已结束和仍在排队的账号可删除。合并结果时只统计仍匹配的账号和授权。|
-|CLI 登录、桌面授权、切换、启动独立实例|交互式登录共用浏览器自动化。切换还会保护即将写入缓存的切出账号。|
-|清除换号缓存、解除独立实例、撤销本机授权、冻结后的清理|目标账号及现有桌面操作保护。取消按请求 ID 登记，清理与其他账号的 CLI 登录可以并行。|
+|删除记录、清理旧版关联|目标账号。保留目录独占、团队权限、待断开和独立实例检查。|
+|手动刷新、监控和订阅|按账号和任务种类去重。已保存授权的额度请求最多并行 4 个，订阅 2 个。默认登录另行检测。自动请求检查监控范围和团队租约。换号或交互授权优先登记，只中止相关账号的额度和订阅读取，等已开始的写入收尾。指纹测试、删除与凭据变更仍受保护。|
+|单次和批量指纹|共用 8 个位置，每账号并行 3 组挑战。可与同账号只读额度及订阅查询并行。批量取消只影响该批次。|
+|授权、切换、独立实例|交互式登录共用浏览器。仅变更默认桌面时占用默认桌面锁。切换保护切出账号，授权可转到后台。|
+|清除缓存、解除独立实例、撤销本机授权|保护目标账号。涉及默认桌面的撤销另外保护桌面。取消按请求 ID 登记。|
 |恢复备份、安装更新|变更整库或退出程序前独占。选择和解密备份、下载更新包期间不占用账号任务。|
 
 普通编辑、导入、归档、设置和导出备份不经过这套任务登记。归档与冻结等操作仍需遵守已有的账号库、团队权限或设备同步约束。冻结后的授权清理独立执行。不要把设备同步锁、桌面进程锁或前端防重复提交开关当作同一把锁。
 
-`Check` 覆盖同账号互斥、跨账号并发、取消释放、迟到回写及切出缓存。运行下方 `Offline` 场景可在模拟 CLI 暂停时验证同账号删除被拦截、无关本地账号可删除，并在重新解锁后核对结果。
+授权流程见 codex.rs。回调仅监听回环地址，校验 Host、路径、唯一 state 和 PKCE。仅用户发起的切换或实例恢复可尝试续期。监控、手动刷新和指纹测试不续期。Rust 负责 HTTP 请求，评分脚本接收挑战回复，不接收授权。更新 lmfpd 时需一起核对锁文件、内部模块路径和回环集成测试。
+
+默认桌面换号时，窗口暂不可读会在 350 和 900 毫秒后各复查一次。身份核验连接中断或未指定 Retry-After 的 502、503、504 可补查一次。401、限流、真实活动任务和身份不匹配不走该重试。禁止自动重复退出、启动、提交授权和付费指纹请求。
 
 ### Codex 联动回归
 
@@ -137,23 +161,17 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --features tauri/custo
 ```powershell
 $client = 'src-tauri/target/release/account-desk.exe'
 ./tools/switch-guard-test.ps1
-./tools/desktop-smoke.ps1 -Executable $client -Scenario CodexSafety -SkipClipboard -Port 29861
-./tools/codex-login-smoke.ps1 -Executable $client -Output .qa/login -Port 29863
-./tools/desktop-smoke.ps1 -Executable $client -Scenario Team -SkipClipboard -Port 29865
-./tools/desktop-smoke.ps1 -Executable $client -Scenario Offline -SkipClipboard -Port 29867
-./tools/disconnect-restart-smoke.ps1 -Executable $client -Port 29870
-foreach ($case in 'Inherited','Missing','Override','Empty') {
-    ./tools/update-smoke.ps1 -Executable $client -ProxyCase $case -Port 29876
-}
-./tools/update-smoke.ps1 -Executable $client -SimulateFailure -Port 29878
+node --test tools/*.test.mjs
+node tools/observation-test.mjs
+./tools/desktop-smoke.ps1 -Executable $client -Scenario Fingerprint -Port 29870 -SkipClipboard
+./tools/desktop-smoke.ps1 -Executable $client -Scenario CodexSafety -Port 29871 -SkipClipboard
 ```
 
 - 窗口保护测试只载入 PowerShell 脚本中的任务判断函数，输入模拟控件。桌面切换测试停在取消或拦截分支，不执行真实退出。无法用这些样例证明所有隐藏任务已结束。
-- `CodexSafety` 覆盖待核对身份、跨工作区冲突、核验期间换号、后台范围和锁库恢复。固定用量样例的 6 个文件共 7 次请求，合计 6,833 个 Token，其中原账号 2,311、另一账号 80、未分配 4,442。异常核验前后须保持一致。
-- 冷启动脚本使用从指定端口开始的 5 个端口。它只中断自己启动的测试进程，验证注销前、注销中、清理完成后和写回前的恢复。保留目录时只允许明确清理本地关联。
-- 更新脚本在模拟安装目录中替换程序。`Inherited` 保留调用者的环境，`Missing` 删除四项进程变量，`Override` 模拟部分覆盖，`Empty` 模拟显式空值。每组均由模拟 CLI 核对自动、关闭、进程与用户四种模式。只输出来源、字段数量与相等性。普通终端继承测试无法证明其父进程是 Explorer，复核启动链时应另行记录父进程。
+- 指纹桌面场景模拟返回值，验证批量选择、通知、订阅和锁库。CodexSafety 用隔离库检查旧入口退役、并发与取消。真实浏览器授权、线上额度和模型兼容性需要另行验收。
+- 旧版使用模拟 app-server 的脚本不能证明账号授权链路有效。不要将这些模拟程序配置为真实登录工具。
 
-设置 `$env:QA_LEGACY_CONFLICT_ONLY='1'` 后运行 `node tools/team-pair-smoke.mjs`，验证旧版同步冲突副本能关联到同邮箱的已归档团队记录，且查看提示不会改变账号 ID 或团队成员关系。测试接着只删除模拟的个人副本，重启模拟客户端并再次同步，核对原个人编号可复用、团队账号及本机归档状态未变。运行完毕后清除该变量。`node tools/observation-test.mjs` 还会验证同邮箱匹配不唯一、没有标签、待核对邮箱或暂停同步时不作推断。
+设置 `$env:QA_LEGACY_CONFLICT_ONLY='1'` 后运行 `node tools/team-pair-smoke.mjs`，验证旧版同步冲突副本能关联到同邮箱的已归档团队记录，且查看提示不会改变账号 ID 或团队成员关系。测试接着只删除模拟的个人副本，重启模拟客户端并再次同步，核对原个人编号可复用、团队账号及团队归档状态未变。最后由管理端恢复并同步，核对另一端已清空归档时间和原因。运行完毕后清除该变量。`node tools/observation-test.mjs` 还会验证同邮箱匹配不唯一、没有标签、待核对邮箱或暂停同步时不作推断。
 
 设置 `$env:QA_CONFLICT_ONLY='1'` 后运行 `node tools/team-pair-smoke.mjs`，验证两台模拟设备并发修改同一账号的备注后不会增加个人记录，并检查团队详情中的冲突资料仅在本机可见。运行其他场景前清除该变量。
 

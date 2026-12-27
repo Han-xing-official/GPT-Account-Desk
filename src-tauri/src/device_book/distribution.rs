@@ -120,7 +120,13 @@ pub(super) fn decode(s: &Local, res: &Response) -> Result<Rows> {
     for (id, cipher) in res.deliveries.as_ref().ok_or(BAD)? {
         let plain = open(&s.key, &aad(s.book, *id), cipher)?;
         let row: Portable = serde_json::from_slice(&plain).map_err(|_| BAD)?;
-        if row.info.id != *id {
+        if row.info.id != *id
+            || row
+                .info
+                .team_archive
+                .as_ref()
+                .is_some_and(|m| !m.valid_for(s.book))
+        {
             return Err(BAD.into());
         }
         rows.insert(*id, row);

@@ -54,9 +54,9 @@ function Week({stats}:{stats?:DevicePerformance|null}){
         return <g key={d.date}>
           <circle cx={x} cy={y} r={i===6?3.6:2.6} stroke="currentColor" strokeWidth="1.5" fill={i===6?'white':'var(--card-base)'}/>
           <text x={x} y="108" fill="#c5d1df" textAnchor="middle">{d.date.slice(-2)}日</text>
-          <rect x={x-12} width="24" height="114" fill="transparent">
-            <title>{d.date+' · '+d.tokens.toLocaleString('en-US')+' Token · '+dollars(d.micros,d.priced,d.unpriced)}</title>
-          </rect>
+          <rect x={x-12} width="24" height="114" fill="transparent" data-hint-heading={d.date}
+            data-hint-rows={JSON.stringify([['Token',d.tokens.toLocaleString('en-US')],['等价费用',dollars(d.micros,d.priced,d.unpriced)]])}
+            aria-label={d.date+' · '+d.tokens.toLocaleString('en-US')+' Token · '+dollars(d.micros,d.priced,d.unpriced)}/>
         </g>
       })}
     </svg>:<span className="pass-missing">等待设备同步用量</span>}
@@ -93,17 +93,17 @@ export function MemberPass({member:m,name,team}:{member?:Member;name:string;team
         <span className="k-face k-pass-front" aria-hidden={back}>
           <span className="pass-print"><i/>ACCOUNT DESK <b>DEVICE PASS</b></span>
           <span className="pass-logo">Desk<span>.</span></span>
-          <span className="pass-team" title={team}>{team}</span>
+          <span className="pass-team" data-hint={team}>{team}</span>
           <span className="pass-person">
             <span className="pass-owner">
               <span>设备名称</span>
-              <strong title={name} style={{fontSize:name.length>12?'15px':name.length>7?'18px':undefined}}>{name}</strong>
+              <strong data-hint={name} style={{fontSize:name.length>12?'15px':name.length>7?'18px':undefined}}>{name}</strong>
               <span>{m?m.grade===8?'主设备':m.grade===7?'辅助设备':m.grade===2?'外部设备':'临时设备':'尚未签发'}</span>
             </span>
             <b className="pass-grade">{m?'K'+m.grade:'K–'}</b>
           </span>
           <span className="pass-stats">
-            <span title={'设备累计等价 API 美元'+(stats?.unpriced?'，另有 '+stats.unpriced+' 笔未计价':'')}>绩效<b className="pass-score" style={{fontSize:performance.length>12?13:performance.length>10?16:18}}>{performance}</b></span>
+            <span data-hint={'设备累计等价 API 美元'+(stats?.unpriced?'，另有 '+stats.unpriced+' 笔未计价':'')}>绩效<b className="pass-score" style={{fontSize:performance.length>12?13:performance.length>10?16:18}}>{performance}</b></span>
             <span>合同到期<b>{m?m.end?date(m.end):'永久':'—'}</b></span>
           </span>
           <span className="pass-foot">
@@ -115,7 +115,7 @@ export function MemberPass({member:m,name,team}:{member?:Member;name:string;team
           <span className="pass-print"><i/>WEEKLY USAGE <b>№ {id}</b></span>
           <Week stats={stats}/>
           <span className="pass-activity">
-            <span title="设备最后一次连接同步服务的时间">最近活跃<b>{date(m?.reported,true)}</b></span>
+            <span data-hint="设备最后一次连接同步服务的时间">最近活跃<b>{date(m?.reported,true)}</b></span>
             <span>已提供账号<b>{m?.held??'—'}</b></span>
             <span>团队账号<b>{m?.lifetime??'—'}</b></span>
           </span>

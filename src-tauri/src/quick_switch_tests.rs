@@ -134,6 +134,9 @@ impl Desktop for Mock {
         {
             return Err(crate::desktop_monitor::CONNECTION_LOST.into());
         }
+        if self.mode == "gateway" {
+            return Err(crate::desktop_monitor::GATEWAY.into());
+        }
         if self.mode == "offline" {
             return Err("offline".into());
         }
@@ -176,6 +179,13 @@ impl Desktop for Mock {
             "status" => Ok("closed".into()),
             "inspect" if self.mode == "busy" => Ok("active-task".into()),
             "inspect" => Ok("open:31".into()),
+            "probe"
+                if self.mode == "hidden"
+                    || (self.mode == "warming"
+                        && events.iter().filter(|op| op.as_str() == "probe").count() <= 2) =>
+            {
+                Err(WINDOW_HIDDEN.into())
+            }
             "probe" if self.mode == "ambiguous" => Err(desktop_switch::AMBIGUOUS_DESKTOP.into()),
             "probe" if self.mode == "busy" => Ok("active-task".into()),
             "probe" if self.mode == "rollback" && events.contains(&"stop".to_string()) => {
@@ -617,58 +627,6 @@ async fn other_data_directory_cannot_replace_a_locked_desktop() {
 }
 
 #[tokio::test]
-async fn staged_login_and_renewal_use_only_the_provided_home() {
-    let dir = tempfile::tempdir().unwrap();
-    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|p| p.join("node.exe"))
-        .find(|p| p.is_file())
-        .unwrap();
-    fs::write(dir.path().join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
-    fs::write(dir.path().join("app-server"),r#"
-        const fs=require('node:fs'), assert=require('node:assert/strict');
-        assert.equal(process.env.CODEX_HOME,process.cwd());
-        assert(process.argv.includes('cli_auth_credentials_store="file"'));
-        require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
-            const {method,id,params}=JSON.parse(line); if(!id)return;
-            if(method==='account/login/start'){
-              console.log(JSON.stringify({id,result:{loginId:'fixture',authUrl:'https://auth.openai.com/fixture'}}));
-              fs.writeFileSync('auth.json','synthetic-login');
-              console.log(JSON.stringify({method:'account/login/completed',params:{loginId:'fixture',success:true}}));
-            }else if(method==='account/read'){
-              assert.equal(params.refreshToken,true);
-              assert.equal(fs.readFileSync('auth.json','utf8'),'synthetic-login');
-              fs.writeFileSync('auth.json','synthetic-renewal');
-              console.log(JSON.stringify({id,result:{account:{type:'chatgpt'}}}));
-            }else console.log(JSON.stringify({id,result:{}}));
-        });
-    "#).unwrap();
-    for stage in [
-        codex::DesktopStage::Login,
-        codex::DesktopStage::Renew,
-        codex::DesktopStage::TeamLogin,
-    ] {
-        codex::stage_desktop(
-            &node,
-            Mode::Process,
-            dir.path(),
-            &login::Attempt::new(),
-            stage,
-            |_| {
-                assert!(stage != codex::DesktopStage::Renew);
-                true
-            },
-            None::<fn(Zeroizing<String>) -> std::future::Ready<()>>,
-        )
-        .await
-        .unwrap();
-    }
-    assert_eq!(
-        fs::read_to_string(dir.path().join("auth.json")).unwrap(),
-        "synthetic-renewal"
-    );
-}
-
-#[tokio::test]
 async fn switch_reuses_closed_instance_and_records_verified_status_without_cli_link() {
     let f = Fixture::new("ok");
     let req = f.request(1);
@@ -715,49 +673,30 @@ async fn normal_exit_preserves_updated_session_for_same_identity() {
 }
 
 #[test]
-fn fingerprint_home_has_no_renewal_secret_and_disappears_after_use() {
-    let raw = session("bob", "w2");
-    let parent = tempfile::tempdir().unwrap();
-    let test = FingerprintHome::create(&raw, parent.path()).unwrap();
-    let path = test.path().join("auth.json");
-    let sample = read(&path).unwrap();
-    assert!(same(&identify(&raw).unwrap(), &identify(&sample).unwrap()));
-    assert!(!String::from_utf8_lossy(&sample).contains("fixture-only"));
-    let content: Value = serde_json::from_slice(&sample).unwrap();
-    assert_eq!(content["tokens"]["refresh_token"], "");
-    assert!(
-        chrono::DateTime::parse_from_rfc3339(content["last_refresh"].as_str().unwrap()).is_ok()
-    );
-    drop(test);
-    assert!(!path.exists());
-}
-
-#[tokio::test]
-async fn fingerprint_home_uses_saved_login_without_online_quota_check() {
+fn fingerprint_accepts_saved_auth_offline_and_rejects_changed_identity() {
     let f = Fixture::new("offline");
-    let request = f.request(1);
-    let test = fingerprint_home(&f.state, f.ids[1], 0, request.edit_version)
-        .await
-        .expect("a valid saved login should be enough to prepare fingerprint testing");
-    assert_eq!(
-        identify(&read(&test.path().join("auth.json")).unwrap())
-            .unwrap()
-            .email,
-        "bob@example.com"
-    );
-}
-
-#[test]
-fn fingerprint_preserves_source_date_without_copying_extra_fields() {
-    let parent = tempfile::tempdir().unwrap();
-    let mut doc: Value = serde_json::from_slice(&session("bob", "w2")).unwrap();
-    doc["last_refresh"] = json!("2026-11-01T00:00:00Z");
-    doc["other"] = json!("fixture-only");
-    let test = FingerprintHome::create(doc.to_string().as_bytes(), parent.path()).unwrap();
-    let sample = read(&test.path().join("auth.json")).unwrap();
-    let projected: Value = serde_json::from_slice(&sample).unwrap();
-    assert_eq!(projected["last_refresh"], doc["last_refresh"]);
-    assert!(!String::from_utf8_lossy(&sample).contains("fixture-only"));
+    let id = f.ids[1];
+    let version = {
+        let mut inner = f.state.guard().unwrap();
+        let vault = inner.vault().unwrap();
+        let row = crate::get_account_mut(&mut vault.book.accounts, id).unwrap();
+        let old = row.clone();
+        row.info.plan = crate::model::Plan::Pro200;
+        row.info.updated_at += 1;
+        vault.probe_version(&old).unwrap()
+    };
+    let raw = fingerprint_auth(&f.state, id, 0, &version).unwrap();
+    assert_eq!(identify(&raw).unwrap().email, "bob@example.com");
+    assert!(fingerprint_auth(&f.state, f.ids[0], 0, &version).is_err());
+    assert!(fingerprint_auth(&f.state, id, 1, &version).is_err());
+    let mut inner = f.state.guard().unwrap();
+    let vault = inner.vault().unwrap();
+    crate::get_account_mut(&mut vault.book.accounts, id)
+        .unwrap()
+        .info
+        .email = "other@example.com".into();
+    drop(inner);
+    assert!(fingerprint_auth(&f.state, id, 0, &version).is_err());
 }
 
 fn verified_for(raw: &[u8], plan: &str) -> crate::model::Observation {
@@ -1047,5 +986,67 @@ async fn background_freeze_never_focuses_or_exits_running_windows() {
         assert_eq!(f.job(&r).run().await.is_ok(), mode == "closed");
         assert_eq!(f.mock.home.join("auth.json").exists(), mode == "running");
         assert_eq!(*f.mock.events.lock().unwrap(), ["status"]);
+    }
+}
+
+#[tokio::test]
+async fn transient_window_detection_recovers_but_never_blindly_stops_a_window() {
+    for mode in ["warming", "hidden", "ambiguous", "busy"] {
+        let f = Fixture::new(mode);
+        let before = f.current();
+        let result = f.job(&f.request(1)).run().await;
+        let events = f.mock.events.lock().unwrap();
+        let count = |op: &str| events.iter().filter(|item| item.as_str() == op).count();
+        assert_eq!(
+            count("probe"),
+            if matches!(mode, "warming" | "hidden") {
+                3
+            } else {
+                1
+            }
+        );
+        if mode == "warming" {
+            result.unwrap();
+            assert_eq!((count("stop"), count("launch")), (1, 1));
+            assert_eq!(f.current(), session("bob", "w2"));
+        } else {
+            assert!(result.is_err());
+            assert_eq!((count("stop"), count("launch")), (0, 0));
+            assert_eq!(before, f.current());
+        }
+    }
+}
+
+#[tokio::test]
+async fn repeated_gateway_failure_or_cancelled_recheck_cannot_stop_or_replace_the_session() {
+    for cancel in [false, true] {
+        let f = Fixture::new("gateway");
+        let before = f.current();
+        let r = f.request(1);
+        let job = f.job(&r);
+        let fail = if cancel {
+            let (result, _) = tokio::join!(job.run(), async {
+                while f.mock.events.lock().unwrap().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                job.attempt.cancel();
+            });
+            result
+        } else {
+            job.run().await
+        };
+        assert_eq!(
+            fail.unwrap_err(),
+            if cancel {
+                CANCEL
+            } else {
+                crate::desktop_monitor::GATEWAY
+            }
+        );
+        assert_eq!(
+            *f.mock.events.lock().unwrap(),
+            vec!["check"; if cancel { 1 } else { 2 }]
+        );
+        assert_eq!(before, f.current());
     }
 }

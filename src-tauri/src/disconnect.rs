@@ -1,6 +1,6 @@
 //! Persist the intent before touching a managed home. Once an intent exists,
 //! logout may already have run. Recovery must never issue it a second time.
-use crate::{get_account_mut, model::Account, release_profile, AppState, Vault};
+use crate::{get_account_mut, model::Account, AppState, Vault};
 use serde_json::Value;
 use std::{fs, io::ErrorKind, path::Path};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -75,13 +75,11 @@ fn prepare(
     // Legacy records may predate plan persistence. Preserve verified data
     // when removing the only local copy of the observation.
     if row.info.plan == crate::model::Plan::Unknown {
-        row.info.remember_cli_plan(&link.observation);
+        row.info.remember_verified_plan(&link.observation);
     }
     let nonce = recovery.unwrap_or_else(Uuid::new_v4);
     if recovery.is_none() {
         row.info.tracked_quota = row.tracked_quota();
-        row.info.review_confirmed = false;
-        row.desktop = None;
         row.link.as_mut().unwrap().pending_disconnect = Some(nonce);
         vault.commit(path, book)?;
     }
@@ -97,8 +95,6 @@ fn finish(row: &mut Account, intent: Intent) -> bool {
         return false;
     }
     row.link = None;
-    row.desktop = None;
-    row.desktop_windows.clear();
     true
 }
 
@@ -191,16 +187,8 @@ pub async fn disconnect_codex(
     blocked_only: Option<bool>,
 ) -> Result<Value, String> {
     let _job = state.codex_jobs.start(crate::CodexJob::Disconnect(id))?;
-    let (exe, intent, proxy) = {
+    let intent = {
         let mut inner = state.guard()?;
-        let exe = inner.codex_exe.clone();
-        if recovery.is_none()
-            && blocked_only != Some(true)
-            && !absent(&state.profile(profile))
-            && exe.as_ref().is_none_or(|file| !file.is_file())
-        {
-            return Err("请先在设置中恢复 Codex CLI 路径。".into());
-        }
         let vault = inner.vault()?;
         if blocked_only == Some(true)
             && !crate::get_account(&vault.book.accounts, id)?.is_manually_unavailable()
@@ -211,14 +199,10 @@ pub async fn disconnect_codex(
         if blocked_only != Some(true) {
             vault.activity();
         }
-        (exe, intent, vault.book.settings.codex_proxy)
+        intent
     };
     let _ = app.emit("personal-changed", ());
-    let cleared = if recovery.is_some() {
-        clear_local(&state.profiles, &state.profile(profile))
-    } else {
-        release_profile(&state, exe.as_deref(), profile, proxy).await
-    };
+    let cleared = clear_local(&state.profiles, &state.profile(profile));
     let mut inner = state.guard()?;
     let vault = inner.vault()?;
     if !cleared {
@@ -270,6 +254,12 @@ mod tests {
                 .unwrap(),
             );
         }
+        accounts[0].desktop = Some(crate::codex::initial_observation(&crate::codex::Identity {
+            email: accounts[0].info.email.clone(),
+            user_id: Some("desktop".into()),
+            workspace_id: Some("work".into()),
+            plan: Some("plus".into()),
+        }));
         let id = accounts[0].info.id;
         let profile = accounts[0].link.as_ref().unwrap().profile;
         let neighbor = accounts[1].link.as_ref().unwrap().profile;
@@ -322,6 +312,14 @@ mod tests {
         let mut vault = Vault::from_file(&path, password).unwrap();
         recover(&mut vault, &path, &profiles).unwrap();
         assert!(vault.book.accounts[0].link.is_none());
+        assert_eq!(
+            vault.book.accounts[0]
+                .observation()
+                .unwrap()
+                .user_id
+                .as_deref(),
+            Some("desktop")
+        );
         assert!(vault.book.accounts[1].observation().is_some());
         assert!(other.is_dir());
     }

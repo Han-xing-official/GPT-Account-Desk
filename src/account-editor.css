@@ -7,11 +7,11 @@
 .table-id small.account-labels {flex-wrap:nowrap;gap:4px;min-width:0;letter-spacing:0;}
 .table-id small.account-labels>* {min-width:0;margin:0;flex:0 1 auto;white-space:nowrap;}
 .table-id small.account-labels {position:relative;}
-.table-id small.account-labels .account-number[title] {
+.table-id small.account-labels .account-number[data-hint] {
   display:block;flex:none;max-width:100%;white-space:normal;overflow-wrap:anywhere;
   overflow:visible;text-overflow:clip;letter-spacing:0;padding-inline:5px;
 }
-.table-id small.account-labels:has(.label-more) .account-number[title] {max-width:calc(100% - 40px);}
+.table-id small.account-labels:has(.label-more) .account-number[data-hint] {max-width:calc(100% - 40px);}
 .label-chip {display:block;line-height:16px;padding:2px 5px;border-radius:5px;white-space:nowrap;font-size:10.5px;font-weight:600;}
 .table-id small.account-labels>.label-chip {flex:none;}
 .label-probes {position:absolute;display:flex;visibility:hidden;width:0;height:0;overflow:hidden;pointer-events:none;}
@@ -27,8 +27,8 @@
 .label-chip,.tag-editor .preset-list button[aria-pressed=true] {color:var(--tone,var(--tag));background:color-mix(in srgb,currentColor 10%,var(--paper));}
 .table-id small.account-labels .label-more {position:relative;display:flex;align-items:center;flex:none;gap:1px;min-height:21px;background:transparent;border:none;padding:0 3px;border-radius:5px;font-size:11px;font-weight:650;color:var(--muted);}
 .label-more:is(:hover,:focus-visible,[aria-expanded=true]) {background:var(--accent-soft)!important;color:var(--accent)!important;}
-.label-popover {position:fixed;z-index:1000;padding:13px;width:min(325px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px #14254230;font-size:12px;overflow-wrap:anywhere;}
-.label-popover>div {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:9px;}
+.label-popover {position:fixed;z-index:1000;width:min(328px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;}
+.label-popover>div {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;}
 .label-popover .account-number {background:var(--accent-soft);color:var(--accent);padding:3px 6px;border-radius:5px;}
 
 .label-popover .label-chip {white-space:normal;max-width:100%;}
@@ -188,8 +188,6 @@ dialog.studio-editor:has(.creating) {width:min(710px,calc(100vw - 32px));}
 :root[data-theme=night] :is(.fingerprint-indicator[data-result=wait],.quick-subscription[data-tone=warning]) {color:#ffd182;}
 /* Text-only shortcuts in tables and narrower card lists. */
 .table-scroller[data-cards=false] :is(.fingerprint-column,.subscription-column) {width:62px;padding-inline:4px;}
-.account-hub .quota-compact .quota-line {grid-template-columns:22px minmax(20px,1fr) 30px 36px;gap:3px;}
-.account-hub .quota-compact .quota-line strong {width:auto;}
 .table-scroller[data-cards=false] td.identity-col {min-width:209px;}
 [data-page=review] .review-action {flex-wrap:wrap;padding-block:5px;}
 @media(max-width:1150px){

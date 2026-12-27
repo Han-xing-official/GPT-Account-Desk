@@ -216,7 +216,7 @@ function Scope(){
   return <aside className="device-box device-scope">
     <h2><ShieldCheck size={20}/>同步范围</h2>
     <div><LockKeyhole/><section><h3>端到端加密</h3><p>同步团队账号资料、手动保存的密码、二次验证密钥和每台设备最近一次已归属请求的时间。工牌同步设备累计绩效和近七天用量汇总。本机 Codex 核验后，团队账号的套餐、订阅到期日、额度和状态仅同步到有权接收该账号的设备。</p></section></div>
-    <div><Laptop/><section><h3>仅保留在本机</h3><p>Codex 会话、登录缓存、CLI 绑定、消费账本与日志。换号时只在当前设备授权。</p></section></div>
+    <div><Laptop/><section><h3>仅保留在本机</h3><p>Codex 会话、登录缓存、消费账本与日志。换号时只在当前设备授权。</p></section></div>
     <div><Cloud/><section><h3>服务端可见</h3><p>设备名称、身份和合同、最近连接时间、同步版本、密文大小，以及账号标识、编号和邮箱的比对值、认领关系及变更时间。</p></section></div>
   </aside>
 }
@@ -379,7 +379,7 @@ function Timeline({events,name}:{events:(SpaceEvent&{email?:string})[];name:(id:
         <span className="wb-event-copy"><b>{labels[e.kind]??e.kind}</b>
           <span>{name(e.actor)}{e.target&&e.target!==e.actor?' → '+name(e.target):''}</span>
           {e.email&&<small>{e.email}</small>}</span>
-        <time title={formatDate(e.at,true)}>{shortDate(e.at)}</time>
+        <time data-hint={formatDate(e.at,true)}>{shortDate(e.at)}</time>
       </li>
     })}</ol>
     {ordered.length>limit&&<Button kind="ghost" onClick={()=>setLimit(limit+12)}>查看更多活动</Button>}
@@ -606,7 +606,7 @@ function Workbench({book,space,sync,deviceAction,publishLocal,pair}:DeskActions&
       {identity}
       <span className="wb-cell">{name(r.origin)}</span>
       <span className="wb-cell wb-manager"><span>{name(r.manager)}</span>{r.manager===me&&<em>本机</em>}</span>
-      <span className="wb-cell wb-last">{status?<span className="wb-status attention">{status}</span>:last?<><span className={claimKinds.has(last.kind)?'wb-claim-event':''}>{labels[last.kind]??last.kind}</span><small title={formatDate(last.at,true)}>{shortDate(last.at)}</small></>:<small>暂无记录</small>}</span>
+      <span className="wb-cell wb-last">{status?<span className="wb-status attention">{status}</span>:last?<><span className={claimKinds.has(last.kind)?'wb-claim-event':''}>{labels[last.kind]??last.kind}</span><small data-hint={formatDate(last.at,true)}>{shortDate(last.at)}</small></>:<small>暂无记录</small>}</span>
       <ChevronRight size={16}/>
     </button></div>
       {active&&accountDetails}
@@ -622,7 +622,7 @@ function Workbench({book,space,sync,deviceAction,publishLocal,pair}:DeskActions&
     const label=d.suspended?'访问已冻结':sync.syncError?'同步异常，在线状态未知':sync.waiting?'等待同步，在线状态未知':recent?'近期在线':d.seen?'离线 · 最近联系 '+shortDate(d.seen):'尚未联系';
     return <span className="wb-symbol" data-online={recent}>
       {d.primary?<Monitor size={18}/>:<Laptop size={18}/>}
-      <span className="wb-connection" role="img" aria-label={label} title={label}/>
+      <span className="wb-connection" role="img" aria-label={label} data-hint={label}/>
     </span>;
   }
   const presence=(d:Machine)=><span className="wb-presence" data-online={online(d)}>{d.suspended?'访问已冻结':online(d)?'近期在线':d.seen?'最近联系 '+shortDate(d.seen):'尚未联系'}</span>;
@@ -699,7 +699,7 @@ function Workbench({book,space,sync,deviceAction,publishLocal,pair}:DeskActions&
             <span className="wb-symbol"><Inbox size={18}/></span>
             <span className="wb-copy"><b>空闲归属</b><small>{idleGroups} 个账号</small></span>
           </button>
-          {machines.map(d=><button className="wb-machine" key={d.id} type="button" aria-pressed={d.id===device?.id} title={d.name} onClick={()=>inspect(d.id)}>
+          {machines.map(d=><button className="wb-machine" key={d.id} type="button" aria-pressed={d.id===device?.id} data-hint={d.name} onClick={()=>inspect(d.id)}>
             {deviceIcon(d)}
             <span className="wb-copy"><b>{d.name}</b><small>{rank(d)}{d.suspended?' · 已冻结':''}{d.id===me?' · 本机':''}</small></span>
           </button>)}
@@ -841,7 +841,7 @@ function DeviceColorField({name,color,overridden,disabled,onChange,onReset}:{nam
     <div className="wb-color-swatches" role="group" aria-label="预设颜色">
       {OWNER_COLOR_PALETTE.map(option=><button key={option} type="button" className="wb-color-swatch" disabled={disabled}
         style={{background:option}} aria-label={`预设颜色 ${option}`} aria-pressed={current===option}
-        title={option} onClick={()=>onChange(option)}>{current===option&&<Check size={16} strokeWidth={3}/>}</button>)}
+        data-hint={option} onClick={()=>onChange(option)}>{current===option&&<Check size={16} strokeWidth={3}/>}</button>)}
     </div>
     <div className="wb-color-controls">
       <label className="wb-color-picker-label">自定义
@@ -960,7 +960,7 @@ export function DeviceDesk({book,settings,sync,open,publishLocal}:DeskActions&{b
   return <div className="k-desk device-workspace">
     <header className="page-header k-heading"><h1>{settings?'同步管理':'成员工牌'}</h1>
       {settings&&ready&&local&&<div className="wb-identity">
-        <div><b>{local.name} · K{grade(local)}</b><small className="wb-presence" data-online={!sync.syncError&&!sync.waiting&&!!space.last} title={formatDate(space.last,true)}>{space.suspended?'访问已暂停':sync.syncError?'同步异常':busy?'同步中…':sync.waiting?'等待自动同步':space.last?'上次同步 '+shortDate(space.last):'等待首次同步'}</small></div>
+        <div><b>{local.name} · K{grade(local)}</b><small className="wb-presence" data-online={!sync.syncError&&!sync.waiting&&!!space.last} data-hint={formatDate(space.last,true)}>{space.suspended?'访问已暂停':sync.syncError?'同步异常':busy?'同步中…':sync.waiting?'等待自动同步':space.last?'上次同步 '+shortDate(space.last):'等待首次同步'}</small></div>
         {!space.suspended && <Button className="announcement-link" disabled={!space.announcement}
           title={space.announcement?'查看最新团队公告':space.announcements?'暂无团队公告':'当前服务端暂不支持公告'}
           onClick={sync.showAnnouncement}><Megaphone size={16}/>查看公告</Button>}

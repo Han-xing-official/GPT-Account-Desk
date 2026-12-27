@@ -84,7 +84,6 @@ fn switch_target<'a>(
 pub enum LoginTarget<'a> {
     Desktop(&'a str),
     TeamDesktop,
-    Managed(&'a str),
     Staging(&'a str, &'a str),
 }
 
@@ -100,6 +99,10 @@ pub async fn switch_desktop_account(
     if window.label() != "main" {
         return Err("请在账号详情中发起换号。".into());
     }
+    let _job = state
+        .codex_jobs
+        .foreground(crate::CodexJob::Desktop(id))
+        .await?;
     let _desktop = state.reserve_desktop()?;
     let (email, browser, generation) = {
         let mut inner = state.guard()?;
@@ -153,7 +156,7 @@ pub async fn fill_browser_login(
 ) -> Result<(), String> {
     let authorization_url = match target {
         LoginTarget::Desktop(_) | LoginTarget::TeamDesktop => None,
-        LoginTarget::Managed(url) | LoginTarget::Staging(url, _) => Some(url),
+        LoginTarget::Staging(url, _) => Some(url),
     };
     let validate = || -> Result<(), String> {
         let id = match &source {
@@ -192,7 +195,7 @@ pub async fn fill_browser_login(
         LoginSource::Team(login) => login.prefers_team(state),
     };
     let (browser_wait_seconds, total_seconds) = if authorization_url.is_some() {
-        // The CLI owns the OAuth attempt and cancels it after 180 seconds.
+        // The loopback OAuth attempt times out after 180 seconds.
         (150, 175)
     } else {
         // Allow time for desktop sign-out, OAuth handoff and identity verification.
@@ -381,8 +384,8 @@ pub async fn fill_browser_login(
                         .await
                         .map_err(|_| "登录程序已结束。")?;
                 }
-                // Workspace selection is not consent. The CLI callback and identity
-                // check in codex::authorize remain the only way to finish linking.
+                // Workspace selection is not consent. The browser callback and identity
+                // check during online verification remain the only way to finish linking.
                 Some("await-callback")
                     if authorization_url.is_some()
                         && (otp_sent || (prefer_team && password_sent)) =>
@@ -511,7 +514,6 @@ mod tests {
             generation: 2,
             notify_lock: false,
             monitor: Default::default(),
-            codex_exe: None,
         };
         let check =
             |i: &mut crate::Inner| switch_target(i, id, Some(2), Some(&version)).map(|_| ());
