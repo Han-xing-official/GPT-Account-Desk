@@ -786,9 +786,12 @@ impl<D: Desktop> Job<'_, D> {
                     )
                     .await;
                     if let Err(reason) = filled {
-                        use desktop_switch::{PASSWORD_FIELD, PASSWORD_NEXT, PASSWORD_SUBMIT};
+                        use desktop_switch::{
+                            EMAIL_CODE_MANUAL, PASSWORD_FIELD, PASSWORD_NEXT, PASSWORD_SUBMIT,
+                        };
                         self.step(match reason.as_str() {
-                            PASSWORD_FIELD | PASSWORD_SUBMIT | PASSWORD_NEXT => &reason,
+                            PASSWORD_FIELD | PASSWORD_SUBMIT | PASSWORD_NEXT
+                            | EMAIL_CODE_MANUAL => &reason,
                             _ => "请在浏览器手动完成授权，未打开可复制授权链接",
                         });
                     }
