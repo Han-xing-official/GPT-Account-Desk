@@ -173,6 +173,8 @@ node tools/observation-test.mjs
 
 设置 `$env:QA_LEGACY_CONFLICT_ONLY='1'` 后运行 `node tools/team-pair-smoke.mjs`，验证旧版同步冲突副本能关联到同邮箱的已归档团队记录，且查看提示不会改变账号 ID 或团队成员关系。测试接着只删除模拟的个人副本，重启模拟客户端并再次同步，核对原个人编号可复用、团队账号及团队归档状态未变。最后由管理端恢复并同步，核对另一端已清空归档时间和原因。运行完毕后清除该变量。`node tools/observation-test.mjs` 还会验证同邮箱匹配不唯一、没有标签、待核对邮箱或暂停同步时不作推断。
 
+设置 `$env:QA_LEAVE_ONLY='1'` 后运行 `node tools/team-pair-smoke.mjs`，将两个账号移交给第二台模拟设备，让它退出团队。第一台设备连续同步两次，核对两个账号均为空闲、首次来源不变、每个账号只新增一条退组记录，并在账号历史中检查归属变化。运行其他场景前清除该变量。
+
 设置 `$env:QA_CONFLICT_ONLY='1'` 后运行 `node tools/team-pair-smoke.mjs`，验证两台模拟设备并发修改同一账号的备注后不会增加个人记录，并检查团队详情中的冲突资料仅在本机可见。运行其他场景前清除该变量。
 
 设置 `$env:QA_ANNOUNCEMENT_ONLY='1'` 后运行 `node tools/team-pair-smoke.mjs`，在隔离双端模拟库测试公告预览、K8 权限、自动弹窗、本机关闭、重新查看与重连收取最新公告。运行其他场景前清除该变量。
